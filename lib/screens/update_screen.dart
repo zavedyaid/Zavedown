@@ -1,0 +1,160 @@
+import 'package:flutter/material.dart';
+
+import '../core/theme.dart';
+import '../core/ui.dart';
+import '../services/config.dart';
+import '../services/updater.dart';
+
+/// Checks for a newer release and, when one exists, walks the user through
+/// download -> install. Called automatically on launch (silent unless there is
+/// an update) and from Settings ("Periksa update", always gives feedback).
+Future<void> checkAndPromptUpdate(
+  BuildContext context,
+  AppConfig config, {
+  bool manual = false,
+}) async {
+  final messenger = ScaffoldMessenger.of(context);
+  UpdateInfo? info;
+  try {
+    info = await Updater.check();
+    await config.markUpdateChecked();
+  } catch (e) {
+    if (manual) {
+      messenger.showSnackBar(SnackBar(content: Text(e.toString())));
+    }
+    return;
+  }
+
+  if (!context.mounted) return;
+  if (info == null) {
+    if (manual) {
+      final v = await Updater.installedVersionName();
+      messenger.showSnackBar(
+        SnackBar(content: Text('ZaveDown sudah versi terbaru (v$v)')),
+      );
+    }
+    return;
+  }
+
+  await showDialog<void>(
+    context: context,
+    barrierDismissible: false,
+    builder: (_) => _UpdateDialog(info: info!),
+  );
+}
+
+class _UpdateDialog extends StatefulWidget {
+  const _UpdateDialog({required this.info});
+  final UpdateInfo info;
+
+  @override
+  State<_UpdateDialog> createState() => _UpdateDialogState();
+}
+
+class _UpdateDialogState extends State<_UpdateDialog> {
+  bool _busy = false;
+  double _progress = 0;
+  String? _error;
+
+  Future<void> _start() async {
+    setState(() {
+      _busy = true;
+      _error = null;
+      _progress = 0;
+    });
+    try {
+      final file = await Updater.download(
+        widget.info,
+        onProgress: (p) {
+          if (mounted) setState(() => _progress = p);
+        },
+      );
+      if (!mounted) return;
+      await Updater.install(file);
+      if (mounted) Navigator.of(context).pop();
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _busy = false;
+        _error = e.toString();
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    final line = dark ? ZavColors.darkInk : ZavColors.ink;
+    final sub = dark ? const Color(0xFFB4B4B8) : ZavColors.mutedFg;
+
+    return Dialog(
+      backgroundColor: Colors.transparent,
+      insetPadding: const EdgeInsets.all(20),
+      child: NeoCard(
+        padding: const EdgeInsets.all(18),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text('UPDATE TERSEDIA',
+                style: TextStyle(
+                    fontFamily: 'Anton',
+                    fontSize: 22,
+                    letterSpacing: 0.6,
+                    color: line)),
+            const SizedBox(height: 10),
+            Text(
+              'Versi baru v${widget.info.versionName} sudah rilis. Unduh dan '
+              'pasang langsung dari sini.',
+              style: TextStyle(fontFamily: 'DMMono', fontSize: 12, height: 1.5, color: sub),
+            ),
+            if (_busy) ...[
+              const SizedBox(height: 16),
+              ClipRRect(
+                borderRadius: BorderRadius.zero,
+                child: LinearProgressIndicator(
+                  value: _progress == 0 ? null : _progress,
+                  minHeight: 10,
+                  backgroundColor: dark ? ZavColors.darkMuted : ZavColors.muted,
+                  color: ZavColors.accent,
+                ),
+              ),
+              const SizedBox(height: 8),
+              Text(
+                _progress == 0
+                    ? 'Mengunduh…'
+                    : 'Mengunduh ${(_progress * 100).toStringAsFixed(0)}%',
+                style: const TextStyle(fontFamily: 'DMMono', fontSize: 11),
+              ),
+            ],
+            if (_error != null) ...[
+              const SizedBox(height: 12),
+              Text(_error!,
+                  style: const TextStyle(
+                      fontFamily: 'DMMono', fontSize: 11, height: 1.4, color: ZavColors.accent)),
+            ],
+            const SizedBox(height: 18),
+            Row(
+              children: [
+                NeoButton(
+                  label: 'Nanti',
+                  small: true,
+                  onTap: _busy ? null : () => Navigator.of(context).pop(),
+                ),
+                const Spacer(),
+                NeoButton(
+                  label: _error == null ? 'Unduh & Pasang' : 'Coba lagi',
+                  icon: Icons.system_update_alt,
+                  filled: true,
+                  small: true,
+                  busy: _busy,
+                  onTap: _busy ? null : _start,
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}

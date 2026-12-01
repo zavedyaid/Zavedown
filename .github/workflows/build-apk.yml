@@ -38,22 +38,86 @@ jobs:
       - name: Test
         run: flutter test
 
-      - name: Build release APK
-        run: flutter build apk --release
-
-      - name: Rename APK
+      # versionName/versionCode come from the tag (v1.2.3 -> 1.2.3 / 10203) so
+      # versionCode is monotonic across releases; on a branch we use pubspec.
+      - name: Resolve version
+        id: ver
         run: |
-          cp build/app/outputs/flutter-apk/app-release.apk zavedown-${{ github.ref_name }}.apk
+          if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            TAG="${GITHUB_REF_NAME#v}"
+          else
+            TAG="$(grep '^version:' pubspec.yaml | sed 's/version: //; s/+.*//' | tr -d '[:space:]')"
+          fi
+          IFS='.' read -r MAJ MIN PAT <<< "$TAG"
+          PAT=${PAT:-0}
+          CODE=$((10#$MAJ * 10000 + 10#$MIN * 100 + 10#$PAT))
+          echo "name=$TAG" >> "$GITHUB_OUTPUT"
+          echo "code=$CODE" >> "$GITHUB_OUTPUT"
+
+      # A CI-generated key would change every run and permanently break
+      # self-update, so a tagged release MUST have the real keystore.
+      - name: Decode release keystore
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+        run: |
+          if [ -z "$KEYSTORE_BASE64" ]; then
+            echo "::error::KEYSTORE_BASE64 secret is not set - refusing to publish a release signed with an ephemeral key."
+            exit 1
+          fi
+          echo "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/zavedown-release.jks"
+          {
+            echo "ZAVEDOWN_KEYSTORE=$RUNNER_TEMP/zavedown-release.jks"
+            echo "ZAVEDOWN_KEYSTORE_PASSWORD=${{ secrets.KEYSTORE_PASSWORD }}"
+            echo "ZAVEDOWN_KEY_ALIAS=${{ secrets.KEY_ALIAS }}"
+            echo "ZAVEDOWN_KEY_PASSWORD=${{ secrets.KEY_PASSWORD }}"
+          } >> "$GITHUB_ENV"
+
+      - name: Build release APK
+        run: |
+          flutter build apk --release \
+            --build-name="${{ steps.ver.outputs.name }}" \
+            --build-number="${{ steps.ver.outputs.code }}" \
+            --dart-define=UPDATE_REPO=${{ github.repository }}
+
+      - name: Stage assets
+        run: |
+          mkdir -p dist
+          # FIXED filename so the self-update URL never changes between releases.
+          cp build/app/outputs/flutter-apk/app-release.apk dist/zavedown.apk
+          cp dist/zavedown.apk "dist/ZaveDown-${{ steps.ver.outputs.name }}.apk"
+          SHA="$(sha256sum dist/zavedown.apk | cut -d' ' -f1)"
+          cat > dist/latest.json <<EOF
+          {
+            "versionCode": ${{ steps.ver.outputs.code }},
+            "versionName": "${{ steps.ver.outputs.name }}",
+            "apkUrl": "https://github.com/${{ github.repository }}/releases/latest/download/zavedown.apk",
+            "sha256": "$SHA"
+          }
+          EOF
+          cat dist/latest.json
 
       - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:
           name: zavedown-apk
-          path: zavedown-*.apk
+          path: dist/ZaveDown-*.apk
 
       - name: Publish release
-        if: startsWith(github.ref, 'refs/tags/')
+        if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
-          files: zavedown-*.apk
-          generate_release_notes: true
+          name: ZaveDown ${{ steps.ver.outputs.name }}
+          body: |
+            ZaveDown ${{ steps.ver.outputs.name }} — downloader yang **scrape langsung di HP**.
+
+            - Sumber: ssstik.io, tikwm.com, fxtwitter — murni scraper on-device.
+            - Tanpa server, tanpa `api.zavedya.id`, tanpa API key.
+            - TikTok + Twitter/X, kualitas terbaik tanpa watermark.
+
+            APK terpasang lewat `zavedown.apk` (nama tetap). Aplikasi lama bisa
+            update sendiri dari dalam app.
+          files: |
+            dist/zavedown.apk
+            dist/latest.json
+            dist/ZaveDown-*.apk

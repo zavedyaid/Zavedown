@@ -2,8 +2,8 @@ import 'dart:convert';
 
 import 'package:http/http.dart' as http;
 
-/// A realistic mobile-browser UA. Most downloader sites (and api.zavedya.id's
-/// own user-agent gate) reject default client UAs.
+/// A realistic mobile-browser UA. Most downloader sites reject default
+/// client UAs.
 const kBrowserUA =
     'Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 '
     '(KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36';
@@ -76,36 +76,5 @@ Future<Map<String, dynamic>> getJson(
     return jsonDecode(utf8.decode(res.bodyBytes)) as Map<String, dynamic>;
   } catch (_) {
     throw HttpError('Balasan bukan JSON yang valid');
-  }
-}
-
-/// POST a JSON body and decode a JSON response. Used by the Zavedya-API
-/// fallback, whose routes require the parameters in the BODY, not the query.
-Future<Map<String, dynamic>> postJson(
-  String url,
-  Map<String, dynamic> body, {
-  Map<String, String>? headers,
-  Duration timeout = const Duration(seconds: 45),
-}) async {
-  try {
-    final res = await httpClient
-        .post(
-          Uri.parse(url),
-          headers: headers ??
-              browserHeaders(extra: {
-                'Content-Type': 'application/json',
-                'Accept': 'application/json',
-              }),
-          body: jsonEncode(body),
-        )
-        .timeout(timeout);
-    if (res.statusCode < 200 || res.statusCode >= 300) {
-      throw HttpError('Server balas ${res.statusCode}', res.statusCode);
-    }
-    return jsonDecode(utf8.decode(res.bodyBytes)) as Map<String, dynamic>;
-  } on HttpError {
-    rethrow;
-  } on Exception catch (e) {
-    throw HttpError('Gagal konek: ${e.toString().split(':').last.trim()}');
   }
 }

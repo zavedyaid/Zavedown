@@ -3,6 +3,8 @@ import 'package:flutter/material.dart';
 import '../core/theme.dart';
 import '../core/ui.dart';
 import '../services/config.dart';
+import '../services/updater.dart';
+import 'update_screen.dart';
 
 class SettingsScreen extends StatefulWidget {
   const SettingsScreen({
@@ -20,23 +22,25 @@ class SettingsScreen extends StatefulWidget {
 }
 
 class _SettingsScreenState extends State<SettingsScreen> {
-  late final TextEditingController _base;
-  late final TextEditingController _key;
-  late bool _enabled;
+  String _version = '…';
+  bool _checking = false;
 
   @override
   void initState() {
     super.initState();
-    _base = TextEditingController(text: widget.config.apiBase);
-    _key = TextEditingController(text: widget.config.apiKey);
-    _enabled = widget.config.apiEnabled;
+    _loadVersion();
   }
 
-  @override
-  void dispose() {
-    _base.dispose();
-    _key.dispose();
-    super.dispose();
+  Future<void> _loadVersion() async {
+    final v = await Updater.installedVersionName();
+    final code = await Updater.installedVersionCode();
+    if (mounted) setState(() => _version = 'v$v ($code)');
+  }
+
+  Future<void> _checkUpdate() async {
+    setState(() => _checking = true);
+    await checkAndPromptUpdate(context, widget.config, manual: true);
+    if (mounted) setState(() => _checking = false);
   }
 
   @override
@@ -86,62 +90,17 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       ),
                     ),
                     const SizedBox(height: 24),
-                    _sectionTitle('FALLBACK SERVER', dark),
+                    _sectionTitle('ENGINE', dark),
                     NeoCard(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Row(
-                            children: [
-                              Expanded(
-                                child: Text(
-                                  'Pakai server kalau scraper lokal gagal '
-                                  '(YouTube, Instagram, dll).',
-                                  style: TextStyle(
-                                      fontSize: 12.5,
-                                      height: 1.4,
-                                      color: dark
-                                          ? const Color(0xFFB4B4B8)
-                                          : ZavColors.mutedFg),
-                                ),
-                              ),
-                              Switch(
-                                value: _enabled,
-                                activeThumbColor: ZavColors.accent,
-                                onChanged: (v) {
-                                  setState(() => _enabled = v);
-                                  widget.config.apiEnabled = v;
-                                },
-                              ),
-                            ],
-                          ),
-                          const SizedBox(height: 12),
-                          const Text('Base URL',
-                              style: TextStyle(
-                                  fontFamily: 'DMMono',
-                                  fontSize: 11,
-                                  fontWeight: FontWeight.w500)),
-                          const SizedBox(height: 6),
-                          TextField(
-                            controller: _base,
-                            style: const TextStyle(fontFamily: 'DMMono', fontSize: 12.5),
-                            decoration: const InputDecoration(hintText: 'https://api.zavedya.id'),
-                            onChanged: (v) => widget.config.apiBase = v,
-                          ),
-                          const SizedBox(height: 14),
-                          const Text('API Key',
-                              style: TextStyle(
-                                  fontFamily: 'DMMono',
-                                  fontSize: 11,
-                                  fontWeight: FontWeight.w500)),
-                          const SizedBox(height: 6),
-                          TextField(
-                            controller: _key,
-                            style: const TextStyle(fontFamily: 'DMMono', fontSize: 12.5),
-                            decoration: const InputDecoration(hintText: 'zav_...'),
-                            onChanged: (v) => widget.config.apiKey = v,
-                          ),
-                        ],
+                      child: Text(
+                        'ZaveDown pakai scraper yang jalan langsung di HP — '
+                        'ssstik.io, tikwm.com, dan fxtwitter. Tidak ada server '
+                        'dan tidak perlu API key.',
+                        style: TextStyle(
+                            fontFamily: 'DMMono',
+                            fontSize: 11.5,
+                            height: 1.5,
+                            color: dark ? const Color(0xFFB4B4B8) : ZavColors.mutedFg),
                       ),
                     ),
                     const SizedBox(height: 24),
@@ -163,6 +122,36 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       ),
                     ),
                     const SizedBox(height: 24),
+                    _sectionTitle('UPDATE', dark),
+                    NeoCard(
+                      padding: const EdgeInsets.all(6),
+                      child: Column(
+                        children: [
+                          ListTile(
+                            leading: const Icon(Icons.system_update_alt, color: ZavColors.accent),
+                            title: const Text('Versi terpasang',
+                                style: TextStyle(fontSize: 13.5)),
+                            trailing: Text(_version,
+                                style: const TextStyle(fontFamily: 'DMMono', fontSize: 12)),
+                          ),
+                          const Divider(height: 1),
+                          ListTile(
+                            leading: const Icon(Icons.refresh, color: ZavColors.accent),
+                            title: const Text('Periksa update',
+                                style: TextStyle(fontSize: 13.5)),
+                            trailing: _checking
+                                ? const SizedBox(
+                                    width: 16,
+                                    height: 16,
+                                    child: CircularProgressIndicator(strokeWidth: 2),
+                                  )
+                                : const Icon(Icons.chevron_right),
+                            onTap: _checking ? null : _checkUpdate,
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: 24),
                     _sectionTitle('TENTANG', dark),
                     NeoCard(
                       child: Column(
@@ -176,8 +165,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
                                   color: dark ? ZavColors.darkInk : ZavColors.ink)),
                           const SizedBox(height: 6),
                           const Text(
-                            'Downloader all-platform. Sumber: ssstik.io, tikwm.com, '
-                            'fxtwitter + server fallback. Tampilan terinspirasi api.zavedya.id.',
+                            'Downloader yang scrape langsung di HP — tanpa server, '
+                            'tanpa API key. Sumber: ssstik.io, tikwm.com, fxtwitter.',
                             style: TextStyle(fontFamily: 'DMMono', fontSize: 11, height: 1.5),
                           ),
                         ],

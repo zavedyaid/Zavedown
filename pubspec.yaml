@@ -1,7 +1,7 @@
 name: zavedown
-description: "ZaveDown - downloader all-platform."
+description: "ZaveDown - downloader scrape langsung di HP."
 publish_to: 'none'
-version: 1.1.0+2
+version: 1.2.0+10200
 
 environment:
   sdk: ^3.14.0
@@ -15,6 +15,8 @@ dependencies:
   shared_preferences: ^2.3.2
   open_filex: ^4.5.0
   share_plus: ^10.1.2
+  package_info_plus: ^8.1.1
+  crypto: ^3.0.5
 
 dev_dependencies:
   flutter_test:

@@ -10,10 +10,12 @@ import '../services/engine.dart';
 import '../services/history_store.dart';
 import '../services/platform.dart';
 import '../services/providers/provider.dart';
+import '../services/updater.dart';
 import 'gallery_screen.dart';
 import 'queue_screen.dart';
 import 'result_screen.dart';
 import 'settings_screen.dart';
+import 'update_screen.dart';
 
 class HomeScreen extends StatefulWidget {
   const HomeScreen({
@@ -45,21 +47,24 @@ class _HomeScreenState extends State<HomeScreen> {
 
   static const _platforms = [
     'TikTok',
-    'Instagram',
-    'YouTube',
     'Twitter / X',
-    'Facebook',
-    'Reddit',
-    'Pinterest',
-    'Spotify',
-    'SoundCloud',
-    '1.800+ situs',
+    'Tanpa watermark',
+    'Scrape di HP',
+    'Tanpa server',
+    'Tanpa API key',
   ];
 
   @override
   void initState() {
     super.initState();
     _history = widget.config.history;
+    // Auto update check — throttled, silent unless a newer build exists.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      if (Updater.dueForAutoCheck(widget.config.lastUpdateCheck)) {
+        checkAndPromptUpdate(context, widget.config);
+      }
+    });
   }
 
   @override
@@ -265,7 +270,7 @@ class _HomeScreenState extends State<HomeScreen> {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Text(
-          'UNDUH DARI\nSEMUA PLATFORM',
+          'SCRAPE LANGSUNG\nDI HP',
           style: TextStyle(
             fontFamily: 'Anton',
             fontSize: 34,
@@ -276,8 +281,9 @@ class _HomeScreenState extends State<HomeScreen> {
         ),
         const SizedBox(height: 8),
         Text(
-          'Tempel satu link — atau banyak sekaligus, satu per baris — ZaveDown '
-          'cari videonya, tanpa watermark, kualitas terbaik.',
+          'Tempel satu link — atau banyak sekaligus, satu per baris. ZaveDown '
+          'ambil videonya lewat scraper yang jalan di HP (TikTok & Twitter/X), '
+          'tanpa server, tanpa API key.',
           style: TextStyle(
             fontFamily: 'DMMono',
             fontSize: 12,

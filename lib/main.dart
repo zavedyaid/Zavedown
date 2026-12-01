@@ -38,7 +38,7 @@ class _ZaveDownAppState extends State<ZaveDownApp> {
   @override
   void initState() {
     super.initState();
-    _engine = DownloadEngine(widget.config);
+    _engine = const DownloadEngine();
     _mode = _parseMode(widget.config.themeMode);
   }
 

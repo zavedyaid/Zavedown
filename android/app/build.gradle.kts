@@ -4,6 +4,15 @@ plugins {
     id("dev.flutter.flutter-gradle-plugin")
 }
 
+// Release signing is read from env vars so CI can inject a stable keystore
+// (KEYSTORE_BASE64 -> a decoded .jks). Without it the release falls back to the
+// debug key, which changes per machine and would break self-update for ever.
+val ksPath: String? = System.getenv("ZAVEDOWN_KEYSTORE")
+val ksStorePass: String? = System.getenv("ZAVEDOWN_KEYSTORE_PASSWORD")
+val ksAlias: String? = System.getenv("ZAVEDOWN_KEY_ALIAS")
+val ksKeyPass: String? = System.getenv("ZAVEDOWN_KEY_PASSWORD")
+val hasReleaseKey = ksPath != null && file(ksPath).exists()
+
 android {
     namespace = "id.zavedya.zavedown"
     compileSdk = flutter.compileSdkVersion
@@ -29,11 +38,26 @@ android {
         versionName = flutter.versionName
     }
 
+    signingConfigs {
+        if (hasReleaseKey) {
+            create("release") {
+                storeFile = file(ksPath!!)
+                storePassword = ksStorePass
+                keyAlias = ksAlias ?: "zavedown"
+                keyPassword = ksKeyPass
+            }
+        }
+    }
+
     buildTypes {
         release {
-            // TODO: Add your own signing config for the release build.
-            // Signing with the debug keys for now, so `flutter run --release` works.
-            signingConfig = signingConfigs.getByName("debug")
+            // Real keystore when provided (CI / local release build), otherwise
+            // the debug key so `flutter run --release` still works.
+            signingConfig = if (hasReleaseKey) {
+                signingConfigs.getByName("release")
+            } else {
+                signingConfigs.getByName("debug")
+            }
         }
     }
 }
