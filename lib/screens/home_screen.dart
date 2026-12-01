@@ -51,7 +51,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   /// A link sitting in the clipboard that the user hasn't pasted yet.
   String? _clipUrl;
 
-  /// (icon, label, live) — `live` means a scraper in the engine handles it.
+  /// (icon, label, live) — `live` means the engine handles it (via the API).
   static const _platforms = <(IconData, String, bool)>[
     (Icons.music_note, 'TikTok', true),
     (Icons.play_circle_outline, 'YouTube', true),
@@ -59,13 +59,16 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     (Icons.close, 'Twitter/X', true),
     (Icons.camera_alt_outlined, 'Instagram', true),
     (Icons.push_pin_outlined, 'Pinterest', true),
+    (Icons.graphic_eq, 'SoundCloud', true),
+    (Icons.movie_filter_outlined, 'CapCut', true),
+    (Icons.library_music_outlined, 'Spotify', true),
+    (Icons.ondemand_video_outlined, 'Dailymotion', true),
+    (Icons.language, 'VK', true),
+    (Icons.videocam_outlined, 'Streamable', true),
     (Icons.add_to_drive, 'Google Drive', false),
     (Icons.brush_outlined, 'Pixiv', false),
     (Icons.live_tv_outlined, 'Bilibili', false),
     (Icons.cloud_outlined, 'Mega', false),
-    (Icons.folder_shared_outlined, 'Sfile', false),
-    (Icons.videocam_outlined, 'Snack', false),
-    (Icons.movie_filter_outlined, 'CapCut', false),
   ];
 
   @override
@@ -370,7 +373,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
           delay: const Duration(milliseconds: 620),
           child: Text(
             'Tempel link dari TikTok, Instagram, X, YouTube, Pinterest, dan '
-            'banyak lagi. ZaveDown ambil videonya langsung di HP — tanpa '
+            'banyak lagi. ZaveDown ambil videonya lewat satu API — tanpa '
             'watermark, tanpa ribet, tanpa iklan.',
             style: TextStyle(
               fontFamily: 'DMMono',
@@ -461,8 +464,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
               ),
               const SizedBox(height: 6),
               const Text(
-                'Download dimatikan sampai app-nya di-update — biar scrapernya '
-                'gak ketinggalan versi.',
+                'Download dimatikan sampai app-nya di-update — biar '
+                'resolusinya gak ketinggalan versi.',
                 style: TextStyle(
                     fontFamily: 'DMMono', fontSize: 11, height: 1.5, color: Colors.white),
               ),

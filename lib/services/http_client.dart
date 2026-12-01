@@ -10,6 +10,11 @@ const kBrowserUA =
 
 const kAppUA = 'ZaveDown/1.0 (Android)';
 
+/// Zavedya API (api.zavedya.id) — the server ZaveDown resolves links through.
+/// `kZavedyaApiKey` is the bundled key; `/v1/*` is the current version prefix.
+const kZavedyaApiBase = 'https://api.zavedya.id/v1';
+const kZavedyaApiKey = 'zav_ierne8';
+
 class HttpError implements Exception {
   HttpError(this.message, [this.status]);
   final String message;

@@ -1,13 +1,14 @@
 # ZaveDown
 
-Aplikasi Android **downloader yang scrape langsung di HP**. Tempel satu link,
-ZaveDown cari videonya (tanpa watermark kalau platform mengizinkan) lalu unduh
-ke HP.
+Aplikasi Android **downloader serbaguna**. Tempel satu link, ZaveDown ambil
+videonya (tanpa watermark kalau platform mengizinkan) lalu unduh ke HP.
 
 Bukan website — ini aplikasi Android native (Flutter/Dart).
 
-**Tanpa server. Tanpa API key. Tanpa `api.zavedya.id`.** Semua resolusi link
-jalan di perangkat lewat scraper.
+**Satu API untuk semua platform.** Resolusi link lewat **Zavedya API**
+(`api.zavedya.id`) — satu request ter-autentikasi per link, server yang
+menyelesaikan videonya, HP cuma mengunduh tautan `/api/dl` yang sudah jadi.
+Kalau API sedang tak bisa dihubungi, scraper on-device dipakai sebagai cadangan.
 
 ## Tampilan
 
@@ -59,26 +60,26 @@ Digenerate oleh `tool/gen_icon.py`.
 
 ## Cara ambil link (engine)
 
-ZaveDown pakai **rantai scraper on-device**: beberapa sumber dicoba berurutan,
-sumber pertama yang berhasil yang dipakai. Sumbernya sengaja tidak didaftar di
-sini maupun di dalam aplikasi.
+ZaveDown resolusi link lewat **Zavedya API** (`api.zavedya.id`), endpoint
+`downloader/aio` (semua platform) + endpoint khusus YouTube (`ytmp4v2` +
+`ytmp3v2`, digabung). Untuk platform besar diambil jalur khususnya dulu
+(`tiktokdlv2`, `igdlv2`, `facebookdlv2`, `twitterdlv2`) sebelum jatuh ke `aio`.
+
+Parameter (`url`, `apikey`) dikirim di **body JSON**, bukan query — dan setiap
+request pakai User-Agent aplikasi (UA default ditolak server). Kalau API gagal,
+rantai **scraper on-device** dicoba sebagai cadangan.
 
 | Platform | Status |
 |---|---|
-| TikTok (video, foto/slideshow, audio) | langsung jalan |
-| Twitter / X | langsung jalan |
-| YouTube (video, audio m4a) | langsung jalan |
-| Facebook (video HD/SD) | langsung jalan |
-| Pinterest (video, gambar) | langsung jalan |
-| Instagram (post/reel) | lewat embed publik — lihat catatan |
+| TikTok, Instagram, X/Twitter, Facebook | langsung jalan |
+| YouTube (video + audio) | langsung jalan |
+| Pinterest, SoundCloud, CapCut, Spotify | langsung jalan |
+| Dailymotion, VK, Streamable | langsung jalan |
+| ~1.800 situs lain yang dikenal resolver | lewat `aio` |
 
-Semua request pakai User-Agent browser mobile, jadi lolos gate UA yang dipakai
-banyak situs downloader. Instagram membalas login-wall untuk koneksi datacenter,
-jadi jalur itu hanya bisa dipastikan dari perangkat sungguhan.
-
-Nambah sumber scrape baru: buat class di `lib/services/providers/` yang
-implement `DownloadProvider`, lalu daftarkan di `lib/services/engine.dart`.
-Tidak ada bagian lain yang perlu diubah.
+Tambah jalur baru: buat class di `lib/services/providers/` yang implement
+`DownloadProvider`, lalu daftarkan di `lib/services/engine.dart`. Tidak ada
+bagian lain yang perlu diubah.
 
 ## Auto update
 
@@ -153,22 +154,24 @@ lib/
   models/          MediaResult, DownloadOption, MediaStats, MediaComment
   widgets/         howto.dart  section "How to Use" + kartu fitur
   services/
-    engine.dart    rantai scraper on-device
+    engine.dart    rantai provider (Zavedya API dulu, scraper sebagai cadangan)
     platform.dart  deteksi platform dari URL
     downloader.dart simpan file + progress (+ cancel)
     download_manager.dart  antrian unduhan (satu slot, FIFO) + schedule
     history_store.dart     riwayat unduhan persisten (galeri)
     updater.dart           cek + unduh + verifikasi APK update
-    providers/     sumber scrape (nama sengaja tidak didaftar di dokumen publik)
+    providers/     zavedya.dart (API) + scraper on-device (cadangan)
   screens/         home, result, queue (Unduhan), gallery (Galeri), settings,
                    update, about
 assets/howto/      ilustrasi langkah (doodle tangan, di-generate)
 assets/brand/      logo aplikasi (di-generate)
-tool/              probe.dart + probe_platforms.dart (uji scraper di host),
+tool/              probe_api.dart (uji Zavedya API di host),
+                   probe.dart + probe_platforms.dart (uji scraper),
                    gen_howto.py, gen_icon.py
 ```
 
 Regenerate aset: `python3 tool/gen_howto.py` (ilustrasi langkah),
 `python3 tool/gen_icon.py` (ikon launcher + logo brand).
-Uji scraper tanpa emulator: `dart run tool/probe.dart` (TikTok + Twitter/X),
+Uji provider tanpa emulator: `dart run tool/probe_api.dart` (Zavedya API),
+`dart run tool/probe.dart` (TikTok + Twitter/X),
 `dart run tool/probe_platforms.dart` (YouTube, Facebook, Pinterest, Instagram).

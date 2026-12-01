@@ -183,9 +183,9 @@ const _features = <_Feature>[
     'TikTok, IG, X, YouTube, Pinterest, dan banyak lagi di satu aplikasi.',
   ),
   _Feature(
-    Icons.phone_android,
-    'Scrape di HP',
-    'Proses jalan langsung di HP — gak numpang server, gak perlu API key.',
+    Icons.cloud_done_outlined,
+    'Satu API, semua video',
+    'Resolusi link lewat satu API — TikTok, IG, X, YouTube, dan ~1.800 situs lain.',
   ),
   _Feature(
     Icons.bolt,

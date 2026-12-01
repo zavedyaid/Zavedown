@@ -93,8 +93,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     _sectionTitle('ENGINE', dark),
                     NeoCard(
                       child: Text(
-                        'ZaveDown pakai scraper yang jalan langsung di HP. '
-                        'Tidak ada server perantara dan tidak perlu API key.',
+                        'ZaveDown resolusi link lewat Zavedya API '
+                        '(api.zavedya.id). Kalau API sedang tak bisa dihubungi, '
+                        'scraper on-device dipakai sebagai cadangan.',
                         style: TextStyle(
                             fontFamily: 'DMMono',
                             fontSize: 11.5,
@@ -164,8 +165,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
                                   color: dark ? ZavColors.darkInk : ZavColors.ink)),
                           const SizedBox(height: 6),
                           const Text(
-                            'Downloader yang scrape langsung di HP — tanpa server, '
-                            'tanpa API key, tanpa login.',
+                            'Downloader serbaguna — satu API untuk semua '
+                            'platform. Tanpa login, tanpa iklan yang nutupin.',
                             style: TextStyle(fontFamily: 'DMMono', fontSize: 11, height: 1.5),
                           ),
                         ],
