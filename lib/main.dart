@@ -1,0 +1,64 @@
+import 'package:flutter/material.dart';
+
+import 'core/theme.dart';
+import 'screens/home_screen.dart';
+import 'services/config.dart';
+import 'services/engine.dart';
+
+void main() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  final config = await AppConfig.load();
+  runApp(ZaveDownApp(config: config));
+}
+
+class ZaveDownApp extends StatefulWidget {
+  const ZaveDownApp({super.key, required this.config});
+  final AppConfig config;
+
+  @override
+  State<ZaveDownApp> createState() => _ZaveDownAppState();
+}
+
+class _ZaveDownAppState extends State<ZaveDownApp> {
+  late ThemeMode _mode;
+  late final DownloadEngine _engine;
+
+  @override
+  void initState() {
+    super.initState();
+    _engine = DownloadEngine(widget.config);
+    _mode = _parseMode(widget.config.themeMode);
+  }
+
+  ThemeMode _parseMode(String value) => switch (value) {
+        'light' => ThemeMode.light,
+        'dark' => ThemeMode.dark,
+        _ => ThemeMode.system,
+      };
+
+  void _setMode(ThemeMode mode) {
+    setState(() => _mode = mode);
+    widget.config.themeMode = switch (mode) {
+      ThemeMode.light => 'light',
+      ThemeMode.dark => 'dark',
+      ThemeMode.system => 'system',
+    };
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return MaterialApp(
+      title: 'ZaveDown',
+      debugShowCheckedModeBanner: false,
+      theme: ZavTheme.light(),
+      darkTheme: ZavTheme.dark(),
+      themeMode: _mode,
+      home: HomeScreen(
+        config: widget.config,
+        engine: _engine,
+        themeMode: _mode,
+        onThemeMode: _setMode,
+      ),
+    );
+  }
+}

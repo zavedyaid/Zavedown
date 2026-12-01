@@ -1,0 +1,323 @@
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+
+import '../core/theme.dart';
+import '../core/ui.dart';
+import '../services/config.dart';
+import '../services/engine.dart';
+import '../services/platform.dart';
+import '../services/providers/provider.dart';
+import 'result_screen.dart';
+import 'settings_screen.dart';
+
+class HomeScreen extends StatefulWidget {
+  const HomeScreen({
+    super.key,
+    required this.config,
+    required this.engine,
+    required this.themeMode,
+    required this.onThemeMode,
+  });
+
+  final AppConfig config;
+  final DownloadEngine engine;
+  final ThemeMode themeMode;
+  final ValueChanged<ThemeMode> onThemeMode;
+
+  @override
+  State<HomeScreen> createState() => _HomeScreenState();
+}
+
+class _HomeScreenState extends State<HomeScreen> {
+  final _controller = TextEditingController();
+  bool _busy = false;
+  String _status = '';
+  late List<String> _history;
+
+  static const _platforms = [
+    'TikTok',
+    'Instagram',
+    'YouTube',
+    'Twitter / X',
+    'Facebook',
+    'Reddit',
+    'Pinterest',
+    'Spotify',
+    'SoundCloud',
+    '1.800+ situs',
+  ];
+
+  @override
+  void initState() {
+    super.initState();
+    _history = widget.config.history;
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  Future<void> _paste() async {
+    final data = await Clipboard.getData('text/plain');
+    final text = data?.text?.trim();
+    if (text == null || text.isEmpty) {
+      zavToast(context, 'Clipboard kosong');
+      return;
+    }
+    _controller.text = text;
+    setState(() {});
+  }
+
+  Future<void> _submit([String? preset]) async {
+    final url = (preset ?? _controller.text).trim();
+    if (!looksLikeUrl(url)) {
+      zavToast(context, 'Tempel link yang valid dulu');
+      return;
+    }
+    FocusScope.of(context).unfocus();
+    setState(() {
+      _busy = true;
+      _status = 'Menghubungi sumber…';
+    });
+
+    try {
+      final result = await widget.engine.resolve(url);
+      await widget.config.addHistory(url);
+      if (!mounted) return;
+      setState(() {
+        _busy = false;
+        _history = widget.config.history;
+        _status = '';
+      });
+      await Navigator.of(context).push(MaterialPageRoute(
+        builder: (_) => ResultScreen(result: result, config: widget.config),
+      ));
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _busy = false;
+        _status = '';
+      });
+      final msg = e is ResolveError ? e.message : e.toString();
+      _showError(msg);
+    }
+  }
+
+  void _showError(String message) {
+    showDialog<void>(
+      context: context,
+      builder: (_) => AlertDialog(
+        backgroundColor: Theme.of(context).brightness == Brightness.dark
+            ? ZavColors.darkCard
+            : ZavColors.card,
+        shape: const RoundedRectangleBorder(
+          borderRadius: BorderRadius.zero,
+          side: BorderSide(color: ZavColors.ink, width: 2),
+        ),
+        title: const Text('Gagal mengambil link',
+            style: TextStyle(fontFamily: 'Anton', letterSpacing: 0.5)),
+        content: SingleChildScrollView(
+          child: Text(message,
+              style: const TextStyle(fontFamily: 'DMMono', fontSize: 12, height: 1.5)),
+        ),
+        actions: [
+          NeoButton(
+            label: 'Tutup',
+            filled: true,
+            small: true,
+            onTap: () => Navigator.of(context).pop(),
+          ),
+        ],
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    return Scaffold(
+      body: DotBackground(
+        child: SafeArea(
+          child: Column(
+            children: [
+              NeoHeader(
+                actions: [
+                  IconSquare(
+                    icon: dark ? Icons.light_mode : Icons.dark_mode,
+                    onTap: () => widget.onThemeMode(
+                      dark ? ThemeMode.light : ThemeMode.dark,
+                    ),
+                  ),
+                  IconSquare(
+                    icon: Icons.settings,
+                    onTap: () async {
+                      await Navigator.of(context).push(MaterialPageRoute(
+                        builder: (_) => SettingsScreen(config: widget.config),
+                      ));
+                      setState(() {});
+                    },
+                  ),
+                ],
+              ),
+              Expanded(
+                child: ListView(
+                  padding: const EdgeInsets.fromLTRB(16, 20, 16, 40),
+                  children: [
+                    _hero(dark),
+                    const SizedBox(height: 22),
+                    _inputCard(),
+                    const SizedBox(height: 18),
+                    _platformStrip(dark),
+                    if (_history.isNotEmpty) ...[
+                      const SizedBox(height: 26),
+                      _historySection(dark),
+                    ],
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _hero(bool dark) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          'UNDUH DARI\nSEMUA PLATFORM',
+          style: TextStyle(
+            fontFamily: 'Anton',
+            fontSize: 34,
+            height: 1.05,
+            letterSpacing: 0.5,
+            color: dark ? ZavColors.darkInk : ZavColors.ink,
+          ),
+        ),
+        const SizedBox(height: 8),
+        Text(
+          'Tempel satu link — ZaveDown cari videonya, tanpa watermark, kualitas terbaik.',
+          style: TextStyle(
+            fontFamily: 'DMMono',
+            fontSize: 12,
+            height: 1.5,
+            color: dark ? const Color(0xFFB4B4B8) : ZavColors.mutedFg,
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _inputCard() {
+    return NeoCard(
+      padding: const EdgeInsets.all(14),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          TextField(
+            controller: _controller,
+            maxLines: 3,
+            minLines: 1,
+            keyboardType: TextInputType.url,
+            style: const TextStyle(fontFamily: 'DMMono', fontSize: 13),
+            decoration: const InputDecoration(hintText: 'https://...'),
+          ),
+          const SizedBox(height: 12),
+          Row(
+            children: [
+              NeoButton(label: 'Tempel', icon: Icons.content_paste, small: true, onTap: _paste),
+              const Spacer(),
+              NeoButton(
+                label: _busy ? 'Mencari…' : 'Download',
+                icon: Icons.arrow_downward,
+                filled: true,
+                busy: _busy,
+                onTap: _busy ? null : () => _submit(),
+              ),
+            ],
+          ),
+          if (_status.isNotEmpty) ...[
+            const SizedBox(height: 10),
+            Text(_status,
+                style: TextStyle(
+                    fontFamily: 'DMMono',
+                    fontSize: 11,
+                    color: Theme.of(context).brightness == Brightness.dark
+                        ? const Color(0xFFB4B4B8)
+                        : ZavColors.mutedFg)),
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _platformStrip(bool dark) {
+    return Wrap(
+      spacing: 8,
+      runSpacing: 8,
+      children: [for (final p in _platforms) NeoTag(label: p)],
+    );
+  }
+
+  Widget _historySection(bool dark) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          children: [
+            Text('TERAKHIR',
+                style: TextStyle(
+                    fontFamily: 'Anton',
+                    fontSize: 16,
+                    letterSpacing: 0.5,
+                    color: dark ? ZavColors.darkInk : ZavColors.ink)),
+            const Spacer(),
+            GestureDetector(
+              onTap: () async {
+                await widget.config.clearHistory();
+                setState(() => _history = widget.config.history);
+              },
+              child: Text('HAPUS',
+                  style: TextStyle(
+                      fontFamily: 'DMMono',
+                      fontSize: 11,
+                      color: ZavColors.accent,
+                      fontWeight: FontWeight.w500)),
+            ),
+          ],
+        ),
+        const SizedBox(height: 12),
+        for (final url in _history.take(6))
+          Padding(
+            padding: const EdgeInsets.only(bottom: 10),
+            child: NeoCard(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
+              offset: ZavTheme.shadowBtn,
+              onTap: () {
+                _controller.text = url;
+                _submit(url);
+              },
+              child: Row(
+                children: [
+                  const Icon(Icons.link, size: 16, color: ZavColors.accent),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Text(
+                      url,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(fontFamily: 'DMMono', fontSize: 11.5),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+      ],
+    );
+  }
+}

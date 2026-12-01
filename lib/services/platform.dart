@@ -1,0 +1,95 @@
+enum PlatformKind {
+  tiktok,
+  instagram,
+  twitter,
+  youtube,
+  facebook,
+  reddit,
+  pinterest,
+  spotify,
+  soundcloud,
+  threads,
+  generic,
+}
+
+class PlatformInfo {
+  const PlatformInfo(this.kind, this.label);
+  final PlatformKind kind;
+  final String label;
+}
+
+const _hostMap = <String, PlatformKind>{
+  'tiktok.com': PlatformKind.tiktok,
+  'douyin.com': PlatformKind.tiktok,
+  'instagram.com': PlatformKind.instagram,
+  'instagr.am': PlatformKind.instagram,
+  'twitter.com': PlatformKind.twitter,
+  'x.com': PlatformKind.twitter,
+  't.co': PlatformKind.twitter,
+  'youtube.com': PlatformKind.youtube,
+  'youtu.be': PlatformKind.youtube,
+  'facebook.com': PlatformKind.facebook,
+  'fb.watch': PlatformKind.facebook,
+  'reddit.com': PlatformKind.reddit,
+  'redd.it': PlatformKind.reddit,
+  'pinterest.com': PlatformKind.pinterest,
+  'pin.it': PlatformKind.pinterest,
+  'spotify.com': PlatformKind.spotify,
+  'soundcloud.com': PlatformKind.soundcloud,
+  'threads.net': PlatformKind.threads,
+  'threads.com': PlatformKind.threads,
+};
+
+String? _host(String url) {
+  try {
+    final uri = Uri.parse(url.trim());
+    if (uri.host.isEmpty) return null;
+    return uri.host.toLowerCase();
+  } catch (_) {
+    return null;
+  }
+}
+
+/// Best-effort host match — matches `example.com` and any sub-domain.
+PlatformKind detectPlatform(String url) {
+  final host = _host(url);
+  if (host == null) return PlatformKind.generic;
+  for (final entry in _hostMap.entries) {
+    if (host == entry.key || host.endsWith('.${entry.key}')) return entry.value;
+  }
+  return PlatformKind.generic;
+}
+
+String platformLabel(PlatformKind kind) {
+  switch (kind) {
+    case PlatformKind.tiktok:
+      return 'tiktok';
+    case PlatformKind.instagram:
+      return 'instagram';
+    case PlatformKind.twitter:
+      return 'twitter / x';
+    case PlatformKind.youtube:
+      return 'youtube';
+    case PlatformKind.facebook:
+      return 'facebook';
+    case PlatformKind.reddit:
+      return 'reddit';
+    case PlatformKind.pinterest:
+      return 'pinterest';
+    case PlatformKind.spotify:
+      return 'spotify';
+    case PlatformKind.soundcloud:
+      return 'soundcloud';
+    case PlatformKind.threads:
+      return 'threads';
+    case PlatformKind.generic:
+      return 'link';
+  }
+}
+
+bool looksLikeUrl(String value) {
+  final v = value.trim();
+  if (v.isEmpty) return false;
+  final uri = Uri.tryParse(v);
+  return uri != null && (uri.scheme == 'http' || uri.scheme == 'https') && uri.host.isNotEmpty;
+}
