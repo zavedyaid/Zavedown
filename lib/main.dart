@@ -3,17 +3,29 @@ import 'package:flutter/material.dart';
 import 'core/theme.dart';
 import 'screens/home_screen.dart';
 import 'services/config.dart';
+import 'services/download_manager.dart';
 import 'services/engine.dart';
+import 'services/history_store.dart';
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
   final config = await AppConfig.load();
-  runApp(ZaveDownApp(config: config));
+  final history = HistoryStore(config.prefs);
+  final manager = DownloadManager(history: history);
+  runApp(ZaveDownApp(config: config, history: history, manager: manager));
 }
 
 class ZaveDownApp extends StatefulWidget {
-  const ZaveDownApp({super.key, required this.config});
+  const ZaveDownApp({
+    super.key,
+    required this.config,
+    required this.history,
+    required this.manager,
+  });
+
   final AppConfig config;
+  final HistoryStore history;
+  final DownloadManager manager;
 
   @override
   State<ZaveDownApp> createState() => _ZaveDownAppState();
@@ -56,6 +68,8 @@ class _ZaveDownAppState extends State<ZaveDownApp> {
       home: HomeScreen(
         config: widget.config,
         engine: _engine,
+        history: widget.history,
+        manager: widget.manager,
         themeMode: _mode,
         onThemeMode: _setMode,
       ),

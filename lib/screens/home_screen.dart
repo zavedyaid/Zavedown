@@ -3,10 +3,15 @@ import 'package:flutter/services.dart';
 
 import '../core/theme.dart';
 import '../core/ui.dart';
+import '../models/media.dart';
 import '../services/config.dart';
+import '../services/download_manager.dart';
 import '../services/engine.dart';
+import '../services/history_store.dart';
 import '../services/platform.dart';
 import '../services/providers/provider.dart';
+import 'gallery_screen.dart';
+import 'queue_screen.dart';
 import 'result_screen.dart';
 import 'settings_screen.dart';
 
@@ -15,12 +20,16 @@ class HomeScreen extends StatefulWidget {
     super.key,
     required this.config,
     required this.engine,
+    required this.history,
+    required this.manager,
     required this.themeMode,
     required this.onThemeMode,
   });
 
   final AppConfig config;
   final DownloadEngine engine;
+  final HistoryStore history;
+  final DownloadManager manager;
   final ThemeMode themeMode;
   final ValueChanged<ThemeMode> onThemeMode;
 
@@ -70,13 +79,36 @@ class _HomeScreenState extends State<HomeScreen> {
     setState(() {});
   }
 
+  void _openQueue() {
+    Navigator.of(context).push(
+      MaterialPageRoute(builder: (_) => QueueScreen(manager: widget.manager)),
+    );
+  }
+
+  void _openGallery() {
+    Navigator.of(context).push(
+      MaterialPageRoute(builder: (_) => GalleryScreen(history: widget.history)),
+    );
+  }
+
   Future<void> _submit([String? preset]) async {
-    final url = (preset ?? _controller.text).trim();
-    if (!looksLikeUrl(url)) {
+    final raw = (preset ?? _controller.text).trim();
+    // A paste can hold one link or a whole batch — split on any whitespace and
+    // keep whatever looks like a URL.
+    final links = raw.split(RegExp(r'\s+')).where(looksLikeUrl).toList();
+    if (links.isEmpty) {
       zavToast(context, 'Tempel link yang valid dulu');
       return;
     }
     FocusScope.of(context).unfocus();
+    if (links.length == 1) {
+      await _submitSingle(links.first);
+    } else {
+      await _submitBatch(links);
+    }
+  }
+
+  Future<void> _submitSingle(String url) async {
     setState(() {
       _busy = true;
       _status = 'Menghubungi sumber…';
@@ -92,7 +124,11 @@ class _HomeScreenState extends State<HomeScreen> {
         _status = '';
       });
       await Navigator.of(context).push(MaterialPageRoute(
-        builder: (_) => ResultScreen(result: result, config: widget.config),
+        builder: (_) => ResultScreen(
+          result: result,
+          config: widget.config,
+          manager: widget.manager,
+        ),
       ));
     } catch (e) {
       if (!mounted) return;
@@ -103,6 +139,39 @@ class _HomeScreenState extends State<HomeScreen> {
       final msg = e is ResolveError ? e.message : e.toString();
       _showError(msg);
     }
+  }
+
+  Future<void> _submitBatch(List<String> links) async {
+    setState(() {
+      _busy = true;
+      _status = 'Menyelesaikan 0/${links.length}…';
+    });
+
+    var ok = 0;
+    var failed = 0;
+    for (var i = 0; i < links.length; i++) {
+      if (!mounted) return;
+      setState(() => _status = 'Menyelesaikan ${i + 1}/${links.length}…');
+      try {
+        final result = await widget.engine.resolve(links[i]);
+        widget.manager.enqueue(result, bestOption(result));
+        await widget.config.addHistory(links[i]);
+        ok++;
+      } catch (_) {
+        failed++;
+      }
+    }
+    if (!mounted) return;
+    setState(() {
+      _busy = false;
+      _status = '';
+      _history = widget.config.history;
+    });
+    zavToast(
+      context,
+      '$ok link masuk antrian${failed > 0 ? ', $failed gagal' : ''}',
+    );
+    _openQueue();
   }
 
   void _showError(String message) {
@@ -142,24 +211,31 @@ class _HomeScreenState extends State<HomeScreen> {
         child: SafeArea(
           child: Column(
             children: [
-              NeoHeader(
-                actions: [
-                  IconSquare(
-                    icon: dark ? Icons.light_mode : Icons.dark_mode,
-                    onTap: () => widget.onThemeMode(
-                      dark ? ThemeMode.light : ThemeMode.dark,
+              ListenableBuilder(
+                listenable: widget.manager,
+                builder: (context, _) => NeoHeader(
+                  actions: [
+                    IconSquare(
+                      icon: Icons.download_for_offline_outlined,
+                      badge: widget.manager.activeCount,
+                      onTap: _openQueue,
                     ),
-                  ),
-                  IconSquare(
-                    icon: Icons.settings,
-                    onTap: () async {
-                      await Navigator.of(context).push(MaterialPageRoute(
-                        builder: (_) => SettingsScreen(config: widget.config),
-                      ));
-                      setState(() {});
-                    },
-                  ),
-                ],
+                    IconSquare(icon: Icons.photo_library_outlined, onTap: _openGallery),
+                    IconSquare(
+                      icon: Icons.settings,
+                      onTap: () async {
+                        await Navigator.of(context).push(MaterialPageRoute(
+                          builder: (_) => SettingsScreen(
+                            config: widget.config,
+                            themeMode: widget.themeMode,
+                            onThemeMode: widget.onThemeMode,
+                          ),
+                        ));
+                        setState(() {});
+                      },
+                    ),
+                  ],
+                ),
               ),
               Expanded(
                 child: ListView(
@@ -200,7 +276,8 @@ class _HomeScreenState extends State<HomeScreen> {
         ),
         const SizedBox(height: 8),
         Text(
-          'Tempel satu link — ZaveDown cari videonya, tanpa watermark, kualitas terbaik.',
+          'Tempel satu link — atau banyak sekaligus, satu per baris — ZaveDown '
+          'cari videonya, tanpa watermark, kualitas terbaik.',
           style: TextStyle(
             fontFamily: 'DMMono',
             fontSize: 12,
@@ -220,11 +297,11 @@ class _HomeScreenState extends State<HomeScreen> {
         children: [
           TextField(
             controller: _controller,
-            maxLines: 3,
+            maxLines: 5,
             minLines: 1,
-            keyboardType: TextInputType.url,
+            keyboardType: TextInputType.multiline,
             style: const TextStyle(fontFamily: 'DMMono', fontSize: 13),
-            decoration: const InputDecoration(hintText: 'https://...'),
+            decoration: const InputDecoration(hintText: 'https://... (bisa banyak, 1 per baris)'),
           ),
           const SizedBox(height: 12),
           Row(

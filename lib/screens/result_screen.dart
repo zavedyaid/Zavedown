@@ -1,5 +1,3 @@
-import 'dart:io';
-
 import 'package:flutter/material.dart';
 import 'package:open_filex/open_filex.dart';
 import 'package:share_plus/share_plus.dart';
@@ -8,53 +6,32 @@ import '../core/theme.dart';
 import '../core/ui.dart';
 import '../models/media.dart';
 import '../services/config.dart';
-import '../services/downloader.dart';
+import '../services/download_manager.dart';
+import 'queue_screen.dart';
 
 class ResultScreen extends StatefulWidget {
-  const ResultScreen({super.key, required this.result, required this.config});
+  const ResultScreen({
+    super.key,
+    required this.result,
+    required this.config,
+    required this.manager,
+  });
   final MediaResult result;
   final AppConfig config;
+  final DownloadManager manager;
 
   @override
   State<ResultScreen> createState() => _ResultScreenState();
 }
 
 class _ResultScreenState extends State<ResultScreen> {
-  final _downloader = FileDownloader();
-  int? _activeIndex;
-  DownloadProgress? _progress;
-  String? _savedPath;
+  final Map<int, DownloadTask> _tasks = {};
 
-  Future<void> _download(DownloadOption option, int index) async {
-    if (_activeIndex != null) return;
-    setState(() {
-      _activeIndex = index;
-      _progress = const DownloadProgress(0, 0);
-      _savedPath = null;
-    });
-    try {
-      final file = await _downloader.download(
-        option,
-        widget.result,
-        onProgress: (p) {
-          if (mounted) setState(() => _progress = p);
-        },
-      );
-      if (!mounted) return;
-      setState(() {
-        _activeIndex = null;
-        _progress = null;
-        _savedPath = file.path;
-      });
-      zavToast(context, 'Tersimpan: ${file.path.split('/').last}');
-    } catch (e) {
-      if (!mounted) return;
-      setState(() {
-        _activeIndex = null;
-        _progress = null;
-      });
-      zavToast(context, 'Gagal unduh: $e');
-    }
+  void _download(DownloadOption option, int index) {
+    if (_tasks[index]?.isActive ?? false) return;
+    final task = widget.manager.enqueue(widget.result, option);
+    setState(() => _tasks[index] = task);
+    zavToast(context, 'Masuk antrian unduhan');
   }
 
   @override
@@ -71,55 +48,65 @@ class _ResultScreenState extends State<ResultScreen> {
                 title: 'Hasil',
                 actions: [
                   IconSquare(
+                    icon: Icons.download_for_offline_outlined,
+                    badge: widget.manager.activeCount,
+                    onTap: () => Navigator.of(context).push(
+                      MaterialPageRoute(
+                          builder: (_) => QueueScreen(manager: widget.manager)),
+                    ),
+                  ),
+                  IconSquare(
                     icon: Icons.close,
                     onTap: () => Navigator.of(context).pop(),
                   ),
                 ],
               ),
               Expanded(
-                child: ListView(
-                  padding: const EdgeInsets.fromLTRB(16, 20, 16, 40),
-                  children: [
-                    _preview(dark),
-                    const SizedBox(height: 20),
-                    Text(
-                      result.title,
-                      style: const TextStyle(
-                          fontSize: 15, fontWeight: FontWeight.w700, height: 1.35),
-                    ),
-                    const SizedBox(height: 10),
-                    Wrap(
-                      spacing: 8,
-                      runSpacing: 8,
-                      children: [
-                        NeoTag(
-                          label: result.platform,
-                          icon: Icons.public,
-                          color: ZavColors.accent,
-                          textColor: Colors.white,
-                        ),
-                        if (result.author != null && result.author!.isNotEmpty)
-                          NeoTag(label: result.author!, icon: Icons.person),
-                        if (result.durationLabel.isNotEmpty)
-                          NeoTag(label: result.durationLabel, icon: Icons.timer),
-                        NeoTag(label: 'via ${result.provider}', icon: Icons.bolt),
-                      ],
-                    ),
-                    const SizedBox(height: 22),
-                    Text('PILIH KUALITAS',
-                        style: TextStyle(
-                            fontFamily: 'Anton',
-                            fontSize: 16,
-                            letterSpacing: 0.5,
-                            color: dark ? ZavColors.darkInk : ZavColors.ink)),
-                    const SizedBox(height: 12),
-                    for (var i = 0; i < result.downloads.length; i++)
-                      Padding(
-                        padding: const EdgeInsets.only(bottom: 12),
-                        child: _downloadRow(result.downloads[i], i),
+                child: ListenableBuilder(
+                  listenable: widget.manager,
+                  builder: (context, _) => ListView(
+                    padding: const EdgeInsets.fromLTRB(16, 20, 16, 40),
+                    children: [
+                      _preview(dark),
+                      const SizedBox(height: 20),
+                      Text(
+                        result.title,
+                        style: const TextStyle(
+                            fontSize: 15, fontWeight: FontWeight.w700, height: 1.35),
                       ),
-                    if (_savedPath != null) _savedCard(),
-                  ],
+                      const SizedBox(height: 10),
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 8,
+                        children: [
+                          NeoTag(
+                            label: result.platform,
+                            icon: Icons.public,
+                            color: ZavColors.accent,
+                            textColor: Colors.white,
+                          ),
+                          if (result.author != null && result.author!.isNotEmpty)
+                            NeoTag(label: result.author!, icon: Icons.person),
+                          if (result.durationLabel.isNotEmpty)
+                            NeoTag(label: result.durationLabel, icon: Icons.timer),
+                          NeoTag(label: 'via ${result.provider}', icon: Icons.bolt),
+                        ],
+                      ),
+                      const SizedBox(height: 22),
+                      Text('PILIH KUALITAS',
+                          style: TextStyle(
+                              fontFamily: 'Anton',
+                              fontSize: 16,
+                              letterSpacing: 0.5,
+                              color: dark ? ZavColors.darkInk : ZavColors.ink)),
+                      const SizedBox(height: 12),
+                      for (var i = 0; i < result.downloads.length; i++)
+                        Padding(
+                          padding: const EdgeInsets.only(bottom: 12),
+                          child: _downloadRow(result.downloads[i], i),
+                        ),
+                    ],
+                  ),
                 ),
               ),
             ],
@@ -139,7 +126,7 @@ class _ResultScreenState extends State<ResultScreen> {
             ? Image.network(
                 result.thumbnail!,
                 fit: BoxFit.cover,
-                errorBuilder: (_, __, ___) => _previewPlaceholder(dark),
+                errorBuilder: (_, e, s) => _previewPlaceholder(dark),
               )
             : _previewPlaceholder(dark),
       ),
@@ -156,8 +143,9 @@ class _ResultScreenState extends State<ResultScreen> {
   }
 
   Widget _downloadRow(DownloadOption option, int index) {
-    final active = _activeIndex == index;
-    final p = _progress;
+    final task = _tasks[index];
+    final active = task?.isActive ?? false;
+    final p = task?.progress;
     final icon = option.isAudio
         ? Icons.music_note
         : option.isImage
@@ -190,14 +178,39 @@ class _ResultScreenState extends State<ResultScreen> {
                   ],
                 ),
               ),
-              NeoButton(
-                label: active ? '…' : 'Unduh',
-                icon: active ? null : Icons.download,
-                filled: true,
-                small: true,
-                busy: active,
-                onTap: active ? null : () => _download(option, index),
-              ),
+              if (task?.status == TaskStatus.done && task?.path != null)
+                Row(
+                  children: [
+                    NeoButton(
+                      label: 'Buka',
+                      icon: Icons.open_in_new,
+                      small: true,
+                      onTap: () => OpenFilex.open(task!.path!),
+                    ),
+                    const SizedBox(width: 8),
+                    NeoButton(
+                      label: 'Bagikan',
+                      icon: Icons.share,
+                      small: true,
+                      onTap: () => Share.shareXFiles([XFile(task!.path!)]),
+                    ),
+                  ],
+                )
+              else if (task?.status == TaskStatus.error)
+                NeoButton(
+                  label: 'Ulangi',
+                  small: true,
+                  onTap: () => widget.manager.retry(task!.id),
+                )
+              else
+                NeoButton(
+                  label: active ? '…' : 'Unduh',
+                  icon: active ? null : Icons.download,
+                  filled: true,
+                  small: true,
+                  busy: active,
+                  onTap: active ? null : () => _download(option, index),
+                ),
             ],
           ),
           if (active && p != null) ...[
@@ -212,64 +225,27 @@ class _ResultScreenState extends State<ResultScreen> {
             Text('${p.receivedLabel} / ${p.totalLabel}',
                 style: const TextStyle(fontFamily: 'DMMono', fontSize: 10)),
           ],
-        ],
-      ),
-    );
-  }
-
-  Widget _savedCard() {
-    final name = _savedPath!.split('/').last;
-    return NeoCard(
-      color: ZavColors.ok,
-      borderColor: ZavColors.ink,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          const Row(
-            children: [
-              Icon(Icons.check_circle, color: Colors.white, size: 18),
-              SizedBox(width: 8),
-              Text('TERSIMPAN',
-                  style: TextStyle(
-                      fontFamily: 'Anton',
-                      color: Colors.white,
-                      letterSpacing: 0.5)),
-            ],
-          ),
-          const SizedBox(height: 8),
-          Text(name,
-              style: const TextStyle(fontFamily: 'DMMono', fontSize: 11, color: Colors.white)),
-          const SizedBox(height: 12),
-          Row(
-            children: [
-              NeoButton(
-                label: 'Buka',
-                icon: Icons.open_in_new,
-                small: true,
-                color: Colors.white,
-                textColor: ZavColors.ink,
-                onTap: () => OpenFilex.open(_savedPath!),
-              ),
-              const SizedBox(width: 10),
-              NeoButton(
-                label: 'Bagikan',
-                icon: Icons.share,
-                small: true,
-                color: Colors.white,
-                textColor: ZavColors.ink,
-                onTap: () => Share.shareXFiles([XFile(_savedPath!)]),
-              ),
-              const SizedBox(width: 10),
-              NeoButton(
-                label: 'Folder',
-                icon: Icons.folder,
-                small: true,
-                color: Colors.white,
-                textColor: ZavColors.ink,
-                onTap: () => OpenFilex.open(Directory(_savedPath!).parent.path),
-              ),
-            ],
-          ),
+          if (task?.status == TaskStatus.done && task?.path != null) ...[
+            const SizedBox(height: 8),
+            Row(
+              children: [
+                const Icon(Icons.check_circle, size: 14, color: ZavColors.ok),
+                const SizedBox(width: 6),
+                Expanded(
+                  child: Text('Tersimpan · ${task!.path!.split('/').last}',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(fontFamily: 'DMMono', fontSize: 10.5)),
+                ),
+              ],
+            ),
+          ],
+          if (task?.status == TaskStatus.error && task?.error != null) ...[
+            const SizedBox(height: 8),
+            Text(task!.error!,
+                style: const TextStyle(
+                    fontFamily: 'DMMono', fontSize: 10.5, color: ZavColors.warn, height: 1.4)),
+          ],
         ],
       ),
     );

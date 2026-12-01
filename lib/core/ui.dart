@@ -252,28 +252,61 @@ class NeoHeader extends StatelessWidget {
 }
 
 class IconSquare extends StatelessWidget {
-  const IconSquare({super.key, required this.icon, this.onTap, this.color});
+  const IconSquare({super.key, required this.icon, this.onTap, this.color, this.badge});
   final IconData icon;
   final VoidCallback? onTap;
   final Color? color;
+
+  /// When set and > 0, a small accent square with the count sits top-right.
+  final int? badge;
 
   @override
   Widget build(BuildContext context) {
     final dark = Theme.of(context).brightness == Brightness.dark;
     final line = dark ? ZavColors.darkInk : ZavColors.ink;
+    final box = Container(
+      width: 34,
+      height: 34,
+      margin: const EdgeInsets.only(left: 8),
+      decoration: BoxDecoration(
+        color: color ?? Colors.transparent,
+        border: Border.all(color: line, width: 2),
+      ),
+      child: Icon(icon, size: 17, color: dark ? ZavColors.darkInk : ZavColors.ink),
+    );
+    final count = badge ?? 0;
     return GestureDetector(
       onTap: onTap,
       behavior: HitTestBehavior.opaque,
-      child: Container(
-        width: 34,
-        height: 34,
-        margin: const EdgeInsets.only(left: 8),
-        decoration: BoxDecoration(
-          color: color ?? Colors.transparent,
-          border: Border.all(color: line, width: 2),
-        ),
-        child: Icon(icon, size: 17, color: dark ? ZavColors.darkInk : ZavColors.ink),
-      ),
+      child: count <= 0
+          ? box
+          : Stack(
+              clipBehavior: Clip.none,
+              children: [
+                box,
+                Positioned(
+                  top: -7,
+                  right: -7,
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 1),
+                    constraints: const BoxConstraints(minWidth: 16),
+                    decoration: BoxDecoration(
+                      color: ZavColors.accent,
+                      border: Border.all(color: line, width: 1.5),
+                    ),
+                    child: Text(
+                      count > 99 ? '99+' : '$count',
+                      textAlign: TextAlign.center,
+                      style: const TextStyle(
+                          fontFamily: 'DMMono',
+                          fontSize: 9,
+                          fontWeight: FontWeight.w500,
+                          color: Colors.white),
+                    ),
+                  ),
+                ),
+              ],
+            ),
     );
   }
 }

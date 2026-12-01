@@ -11,6 +11,19 @@ UI-nya mengikuti gaya **api.zavedya.id**: neo-brutalist — sudut tajam, border
 hitam 2px, hard offset shadow, accent merah `#F02719`, font Anton + DM Mono +
 Nunito. Ada mode terang & gelap.
 
+## Fitur
+
+- **Antrian unduhan** — semua unduhan (satu link, pilih kualitas, atau batch)
+  masuk ke satu antrian; progres, batal, ulangi, buka/bagikan dari layar
+  Unduhan.
+- **Batch / multi-link** — tempel banyak link sekaligus (satu per baris),
+  ZaveDown selesaikan semuanya lalu masukkan ke antrian otomatis (kualitas
+  terbaik non-watermark).
+- **Galeri riwayat** — semua file yang tersimpan tampil sebagai grid thumbnail;
+  buka, bagikan, buka folder, atau hapus per file / semua.
+- **Riwayat link** — 20 link terakhir, tap untuk ulangi.
+- Mode terang & gelap (Sistem / Terang / Gelap di Pengaturan).
+
 ## Cara ambil link (engine)
 
 ZaveDown pakai **rantai provider** — sumber pertama yang berhasil dipakai:
@@ -52,7 +65,9 @@ lib/
   services/
     engine.dart    rantai provider
     platform.dart  deteksi platform dari URL
-    downloader.dart simpan file + progress
+    downloader.dart simpan file + progress (+ cancel)
+    download_manager.dart  antrian unduhan (satu slot, FIFO)
+    history_store.dart     riwayat unduhan persisten (galeri)
     providers/     ssstik, tikwm, fxtwitter, api_fallback
-  screens/         home, result, settings
+  screens/         home, result, queue (Unduhan), gallery (Galeri), settings
 ```

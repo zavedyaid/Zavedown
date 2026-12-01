@@ -47,10 +47,14 @@ class FileDownloader {
     return target;
   }
 
+  /// Streams [option] to disk. When [shouldCancel] returns true mid-stream the
+  /// partial file is returned un-deleted so the caller can clean it up; a
+  /// completed-but-canceled download is the caller's call to make.
   Future<File> download(
     DownloadOption option,
     MediaResult result, {
     void Function(DownloadProgress)? onProgress,
+    bool Function()? shouldCancel,
   }) async {
     final dir = await _targetDir();
     final file = File('${dir.path}/${_fileName(result, option)}');
@@ -65,8 +69,13 @@ class FileDownloader {
     final total = response.contentLength ?? 0;
     final sink = file.openWrite();
     var received = 0;
+    var canceled = false;
     try {
       await for (final chunk in response.stream) {
+        if (shouldCancel?.call() ?? false) {
+          canceled = true;
+          break;
+        }
         sink.add(chunk);
         received += chunk.length;
         onProgress?.call(DownloadProgress(received, total));
@@ -75,6 +84,8 @@ class FileDownloader {
     } finally {
       await sink.close();
     }
+
+    if (canceled) return file;
     if (received == 0) {
       try {
         await file.delete();

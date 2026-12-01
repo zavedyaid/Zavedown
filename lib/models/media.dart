@@ -66,3 +66,15 @@ class MediaResult {
         : '$m:${sec.toString().padLeft(2, '0')}';
   }
 }
+
+/// Picks the stream a batch download should take automatically: the best clean
+/// (non-watermark) video, else any clean stream, else whatever exists.
+DownloadOption bestOption(MediaResult result) {
+  final cleanVideo = result.downloads
+      .where((d) => !d.isAudio && !d.isImage && !d.watermark)
+      .toList();
+  if (cleanVideo.isNotEmpty) return cleanVideo.first;
+  final clean = result.downloads.where((d) => !d.watermark).toList();
+  if (clean.isNotEmpty) return clean.first;
+  return result.downloads.first;
+}

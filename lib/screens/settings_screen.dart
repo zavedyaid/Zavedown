@@ -5,8 +5,15 @@ import '../core/ui.dart';
 import '../services/config.dart';
 
 class SettingsScreen extends StatefulWidget {
-  const SettingsScreen({super.key, required this.config});
+  const SettingsScreen({
+    super.key,
+    required this.config,
+    required this.themeMode,
+    required this.onThemeMode,
+  });
   final AppConfig config;
+  final ThemeMode themeMode;
+  final ValueChanged<ThemeMode> onThemeMode;
 
   @override
   State<SettingsScreen> createState() => _SettingsScreenState();
@@ -50,6 +57,35 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 child: ListView(
                   padding: const EdgeInsets.fromLTRB(16, 20, 16, 40),
                   children: [
+                    _sectionTitle('TAMPILAN', dark),
+                    NeoCard(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          const Text('Tema aplikasi',
+                              style: TextStyle(
+                                  fontFamily: 'DMMono',
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.w500)),
+                          const SizedBox(height: 10),
+                          Row(
+                            children: [
+                              for (final entry in const [
+                                (ThemeMode.system, 'Sistem'),
+                                (ThemeMode.light, 'Terang'),
+                                (ThemeMode.dark, 'Gelap'),
+                              ]) ...[
+                                Expanded(
+                                  child: _modeChip(entry.$1, entry.$2),
+                                ),
+                                if (entry.$1 != ThemeMode.dark) const SizedBox(width: 8),
+                              ],
+                            ],
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: 24),
                     _sectionTitle('FALLBACK SERVER', dark),
                     NeoCard(
                       child: Column(
@@ -116,11 +152,11 @@ class _SettingsScreenState extends State<SettingsScreen> {
                         children: [
                           ListTile(
                             leading: const Icon(Icons.history, color: ZavColors.accent),
-                            title: const Text('Hapus riwayat',
+                            title: const Text('Hapus riwayat link',
                                 style: TextStyle(fontSize: 13.5)),
                             onTap: () async {
                               await widget.config.clearHistory();
-                              if (context.mounted) zavToast(context, 'Riwayat dihapus');
+                              if (context.mounted) zavToast(context, 'Riwayat link dihapus');
                             },
                           ),
                         ],
@@ -151,6 +187,44 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 ),
               ),
             ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _modeChip(ThemeMode mode, String label) {
+    final selected = widget.themeMode == mode;
+    return GestureDetector(
+      onTap: () {
+        widget.onThemeMode(mode);
+        setState(() {});
+      },
+      behavior: HitTestBehavior.opaque,
+      child: Container(
+        padding: const EdgeInsets.symmetric(vertical: 10),
+        alignment: Alignment.center,
+        decoration: BoxDecoration(
+          color: selected ? ZavColors.accent : Colors.transparent,
+          border: Border.all(
+            color: Theme.of(context).brightness == Brightness.dark
+                ? ZavColors.darkInk
+                : ZavColors.ink,
+            width: 2,
+          ),
+        ),
+        child: Text(
+          label.toUpperCase(),
+          style: TextStyle(
+            fontFamily: 'DMMono',
+            fontSize: 11.5,
+            fontWeight: FontWeight.w500,
+            letterSpacing: 0.4,
+            color: selected
+                ? Colors.white
+                : (Theme.of(context).brightness == Brightness.dark
+                    ? ZavColors.darkInk
+                    : ZavColors.ink),
           ),
         ),
       ),

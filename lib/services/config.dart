@@ -6,6 +6,10 @@ class AppConfig {
 
   final SharedPreferences _prefs;
 
+  /// Exposed so stores that share the same prefs file (history, queue) can
+  /// persist alongside the settings.
+  SharedPreferences get prefs => _prefs;
+
   static const _kApiEnabled = 'api_enabled';
   static const _kApiBase = 'api_base';
   static const _kApiKey = 'api_key';

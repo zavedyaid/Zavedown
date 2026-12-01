@@ -1,0 +1,158 @@
+import 'package:flutter/foundation.dart';
+
+import '../models/media.dart';
+import 'downloader.dart';
+import 'history_store.dart';
+
+enum TaskStatus { queued, downloading, done, error, canceled }
+
+/// A single download in the queue: what to fetch, and how it is going.
+class DownloadTask {
+  DownloadTask({required this.id, required this.result, required this.option});
+
+  final String id;
+  final MediaResult result;
+  final DownloadOption option;
+
+  TaskStatus status = TaskStatus.queued;
+  DownloadProgress? progress;
+  String? path;
+  String? error;
+  bool cancelRequested = false;
+
+  bool get isActive =>
+      status == TaskStatus.queued || status == TaskStatus.downloading;
+  String get title => result.title;
+}
+
+/// A single-slot download queue. Everything (single link, quality pick, batch)
+/// funnels through here, so progress, cancel and the history gallery all work
+/// the same way regardless of where a download started.
+class DownloadManager extends ChangeNotifier {
+  DownloadManager({required this.history, FileDownloader? downloader})
+      : _downloader = downloader ?? FileDownloader();
+
+  final HistoryStore history;
+  final FileDownloader _downloader;
+
+  final List<DownloadTask> _tasks = [];
+  int _seq = 0;
+  bool _running = false;
+
+  /// Newest task first.
+  List<DownloadTask> get tasks => List.unmodifiable(_tasks);
+
+  int get activeCount => _tasks.where((t) => t.isActive).length;
+  bool get isBusy => activeCount > 0;
+  bool get hasFinished => _tasks.any((t) => !t.isActive);
+
+  DownloadTask enqueue(MediaResult result, DownloadOption option) {
+    final task = DownloadTask(id: 'task-${_seq++}', result: result, option: option);
+    _tasks.insert(0, task);
+    notifyListeners();
+    _pump();
+    return task;
+  }
+
+  void cancel(String id) {
+    final task = _byId(id);
+    if (task == null) return;
+    if (task.status == TaskStatus.queued) {
+      task.status = TaskStatus.canceled;
+      notifyListeners();
+    } else if (task.status == TaskStatus.downloading) {
+      task.cancelRequested = true;
+      notifyListeners();
+    }
+  }
+
+  void retry(String id) {
+    final task = _byId(id);
+    if (task == null || task.status != TaskStatus.error) return;
+    task
+      ..status = TaskStatus.queued
+      ..error = null
+      ..progress = null
+      ..cancelRequested = false;
+    notifyListeners();
+    _pump();
+  }
+
+  void clearFinished() {
+    _tasks.removeWhere((t) => !t.isActive);
+    notifyListeners();
+  }
+
+  DownloadTask? _byId(String id) {
+    for (final t in _tasks) {
+      if (t.id == id) return t;
+    }
+    return null;
+  }
+
+  Future<void> _pump() async {
+    if (_running) return;
+    _running = true;
+    try {
+      while (true) {
+        final task = _oldestQueued();
+        if (task == null) break;
+        task.status = TaskStatus.downloading;
+        notifyListeners();
+        await _run(task);
+        notifyListeners();
+      }
+    } finally {
+      _running = false;
+      notifyListeners();
+    }
+  }
+
+  /// Tasks are stored newest-first, so the oldest queued sits at the end — the
+  /// batch order the user pasted is preserved.
+  DownloadTask? _oldestQueued() {
+    for (final t in _tasks.reversed) {
+      if (t.status == TaskStatus.queued) return t;
+    }
+    return null;
+  }
+
+  Future<void> _run(DownloadTask task) async {
+    try {
+      final file = await _downloader.download(
+        task.option,
+        task.result,
+        onProgress: (p) {
+          task.progress = p;
+          notifyListeners();
+        },
+        shouldCancel: () => task.cancelRequested,
+      );
+      if (task.cancelRequested) {
+        task.status = TaskStatus.canceled;
+        try {
+          await file.delete();
+        } catch (_) {}
+        return;
+      }
+      task
+        ..path = file.path
+        ..status = TaskStatus.done;
+      await history.add(HistoryRecord(
+        title: task.result.title,
+        platform: task.result.platform,
+        path: file.path,
+        ext: task.option.ext,
+        bytes: await file.length(),
+        savedAt: DateTime.now(),
+        thumbnail: task.result.thumbnail,
+        sourceUrl: task.result.sourceUrl,
+        quality: task.option.quality,
+      ));
+    } catch (e) {
+      task
+        ..status = TaskStatus.error
+        ..error = e.toString();
+    }
+  }
+}
