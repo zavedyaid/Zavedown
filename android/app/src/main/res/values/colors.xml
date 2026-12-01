@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Adaptive-icon background: white, so the blue mark reads on any launcher. -->
+    <color name="ic_launcher_background">#FFFFFF</color>
+    <!-- Splash background: warm paper in light mode. -->
+    <color name="launch_bg">#F7F5F1</color>
+</resources>

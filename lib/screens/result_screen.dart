@@ -4,6 +4,7 @@ import 'package:open_filex/open_filex.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:video_player/video_player.dart';
 
+import '../core/anim.dart';
 import '../core/theme.dart';
 import '../core/ui.dart';
 import '../models/media.dart';
@@ -97,8 +98,7 @@ class _ResultScreenState extends State<ResultScreen> {
                     icon: Icons.download_for_offline_outlined,
                     badge: widget.manager.activeCount,
                     onTap: () => Navigator.of(context).push(
-                      MaterialPageRoute(
-                          builder: (_) => QueueScreen(manager: widget.manager)),
+                      zavRoute(QueueScreen(manager: widget.manager)),
                     ),
                   ),
                   IconSquare(icon: Icons.close, onTap: () => Navigator.of(context).pop()),
@@ -246,8 +246,8 @@ class _ResultScreenState extends State<ResultScreen> {
                 children: [
                   Icon(icon, size: 17, color: ZavColors.accent),
                   const SizedBox(height: 5),
-                  Text(
-                    formatCount(value),
+                  AnimatedCount(
+                    value,
                     style: TextStyle(
                         fontFamily: 'Anton',
                         fontSize: 15,

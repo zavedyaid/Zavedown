@@ -42,11 +42,14 @@ class HomeScreen extends StatefulWidget {
   State<HomeScreen> createState() => _HomeScreenState();
 }
 
-class _HomeScreenState extends State<HomeScreen> {
+class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   final _controller = TextEditingController();
   bool _busy = false;
   String _status = '';
   late List<String> _history;
+
+  /// A link sitting in the clipboard that the user hasn't pasted yet.
+  String? _clipUrl;
 
   static const _platforms = <(IconData, String)>[
     (Icons.music_note, 'TikTok'),
@@ -68,6 +71,7 @@ class _HomeScreenState extends State<HomeScreen> {
   void initState() {
     super.initState();
     _history = widget.config.history;
+    WidgetsBinding.instance.addObserver(this);
     WidgetsBinding.instance.addPostFrameCallback((_) async {
       if (!mounted) return;
       if (!widget.config.devNoticeSeen) {
@@ -85,11 +89,38 @@ class _HomeScreenState extends State<HomeScreen> {
       if (Updater.dueForAutoCheck(widget.config.lastUpdateCheck)) {
         checkAndPromptUpdate(context, widget.config);
       }
+      _checkClipboard();
     });
   }
 
   @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) _checkClipboard();
+  }
+
+  /// Surfaces a link from the clipboard as a one-tap chip. Copying a link and
+  /// reopening the app is the normal flow, so this saves the paste step.
+  Future<void> _checkClipboard() async {
+    final data = await Clipboard.getData('text/plain');
+    final text = data?.text?.trim() ?? '';
+    String? url;
+    for (final word in text.split(RegExp(r'\s+'))) {
+      if (looksLikeUrl(word)) {
+        url = word;
+        break;
+      }
+    }
+    if (!mounted) return;
+    if (url == null || url == _controller.text.trim()) {
+      if (_clipUrl != null) setState(() => _clipUrl = null);
+      return;
+    }
+    if (_clipUrl != url) setState(() => _clipUrl = url);
+  }
+
+  @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _controller.dispose();
     super.dispose();
   }
@@ -107,14 +138,18 @@ class _HomeScreenState extends State<HomeScreen> {
 
   void _openQueue() {
     Navigator.of(context).push(
-      MaterialPageRoute(builder: (_) => QueueScreen(manager: widget.manager)),
+      zavRoute(QueueScreen(manager: widget.manager)),
     );
   }
 
   void _openGallery() {
     Navigator.of(context).push(
-      MaterialPageRoute(builder: (_) => GalleryScreen(history: widget.history)),
+      zavRoute(GalleryScreen(history: widget.history)),
     );
+  }
+
+  void _openAbout() {
+    Navigator.of(context).push(zavRoute(const AboutScreen()));
   }
 
   Future<void> _submit([String? preset]) async {
@@ -147,13 +182,11 @@ class _HomeScreenState extends State<HomeScreen> {
         _history = widget.config.history;
         _status = '';
       });
-      await Navigator.of(context).push(MaterialPageRoute(
-        builder: (_) => ResultScreen(
-          result: result,
-          config: widget.config,
-          manager: widget.manager,
-        ),
-      ));
+      await Navigator.of(context).push(zavRoute(ResultScreen(
+        result: result,
+        config: widget.config,
+        manager: widget.manager,
+      )));
     } catch (e) {
       if (!mounted) return;
       setState(() {
@@ -245,11 +278,12 @@ class _HomeScreenState extends State<HomeScreen> {
                           onTap: _openQueue,
                         ),
                         IconSquare(icon: Icons.photo_library_outlined, onTap: _openGallery),
+                        IconSquare(icon: Icons.info_outline, onTap: _openAbout),
                         IconSquare(
                           icon: Icons.settings,
                           onTap: () async {
-                            await Navigator.of(context).push(MaterialPageRoute(
-                              builder: (_) => SettingsScreen(
+                            await Navigator.of(context).push(zavRoute(
+                              SettingsScreen(
                                 config: widget.config,
                                 themeMode: widget.themeMode,
                                 onThemeMode: widget.onThemeMode,
@@ -298,24 +332,34 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   Widget _hero(bool dark) {
+    final line = dark ? ZavColors.darkInk : ZavColors.ink;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        EnterFade(
-          child: Text(
-            'SATU APP,\nSEMUA VIDEO',
-            style: TextStyle(
-              fontFamily: 'Anton',
-              fontSize: 38,
-              height: 1.02,
-              letterSpacing: 0.5,
-              color: dark ? ZavColors.darkInk : ZavColors.ink,
-            ),
+        StaggerText(
+          'SATU APP,',
+          style: TextStyle(
+            fontFamily: 'Anton',
+            fontSize: 38,
+            height: 1.02,
+            letterSpacing: 0.5,
+            color: line,
+          ),
+        ),
+        StaggerText(
+          'SEMUA VIDEO',
+          delay: 260,
+          style: TextStyle(
+            fontFamily: 'Anton',
+            fontSize: 38,
+            height: 1.02,
+            letterSpacing: 0.5,
+            color: ZavColors.accent,
           ),
         ),
         const SizedBox(height: 10),
         EnterFade(
-          delay: const Duration(milliseconds: 80),
+          delay: const Duration(milliseconds: 620),
           child: Text(
             'Tempel link dari TikTok, Instagram, X, YouTube, Pinterest, dan '
             'banyak lagi. ZaveDown ambil videonya langsung di HP — tanpa '
@@ -378,6 +422,7 @@ class _HomeScreenState extends State<HomeScreen> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
+          if (_clipUrl != null) _clipChip(),
           TextField(
             controller: _controller,
             maxLines: 5,
@@ -407,6 +452,57 @@ class _HomeScreenState extends State<HomeScreen> {
             ZavLoader(label: _status),
           ],
         ],
+      ),
+    );
+  }
+
+  /// "Ada link di clipboard" shortcut, shown above the input.
+  Widget _clipChip() {
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    final line = dark ? ZavColors.darkInk : ZavColors.ink;
+    return EnterFade(
+      offset: const Offset(0, -0.06),
+      child: Padding(
+        padding: const EdgeInsets.only(bottom: 12),
+        child: GestureDetector(
+          onTap: () {
+            _controller.text = _clipUrl!;
+            setState(() => _clipUrl = null);
+            zavToast(context, 'Link dari clipboard ditempel');
+          },
+          behavior: HitTestBehavior.opaque,
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 9),
+            decoration: BoxDecoration(
+              color: dark ? ZavColors.darkMuted : ZavColors.muted,
+              border: Border.all(color: ZavColors.accent, width: 2),
+            ),
+            child: Row(
+              children: [
+                const Icon(Icons.content_paste_go,
+                    size: 15, color: ZavColors.accent),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    _clipUrl!,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                        fontFamily: 'DMMono', fontSize: 11, color: line),
+                  ),
+                ),
+                const SizedBox(width: 6),
+                const Text('TEMPEL',
+                    style: TextStyle(
+                        fontFamily: 'DMMono',
+                        fontSize: 10,
+                        fontWeight: FontWeight.w500,
+                        letterSpacing: 0.5,
+                        color: ZavColors.accent)),
+              ],
+            ),
+          ),
+        ),
       ),
     );
   }
@@ -499,9 +595,7 @@ class _HomeScreenState extends State<HomeScreen> {
   Widget _aboutStrip(bool dark) {
     final line = dark ? ZavColors.darkInk : ZavColors.ink;
     return NeoCard(
-      onTap: () => Navigator.of(context).push(
-        MaterialPageRoute(builder: (_) => const AboutScreen()),
-      ),
+      onTap: _openAbout,
       child: Row(
         children: [
           Container(

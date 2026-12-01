@@ -2,6 +2,7 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 
+import '../models/media.dart';
 import 'theme.dart';
 
 /// A small dot that pulses — used for the "system status" indicator.
@@ -369,3 +370,232 @@ class _MarqueeState extends State<Marquee> with SingleTickerProviderStateMixin {
     );
   }
 }
+
+/// Reveals [text] word by word — each word slides up and fades in, staggered.
+/// Wraps naturally, so it works for multi-line headlines.
+class StaggerText extends StatefulWidget {
+  const StaggerText(
+    this.text, {
+    super.key,
+    required this.style,
+    this.stagger = 55,
+    this.duration = 460,
+    this.delay = 0,
+    this.align = TextAlign.left,
+  });
+
+  final String text;
+  final TextStyle style;
+  final int stagger; // ms between words
+  final int duration;
+  final int delay; // ms before the first word
+  final TextAlign align;
+
+  @override
+  State<StaggerText> createState() => _StaggerTextState();
+}
+
+class _StaggerTextState extends State<StaggerText>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _c = AnimationController(
+    vsync: this,
+    duration: Duration(
+        milliseconds: widget.duration +
+            widget.stagger * widget.text.split(' ').length +
+            widget.delay),
+  );
+
+  @override
+  void initState() {
+    super.initState();
+    Future<void>.delayed(Duration(milliseconds: widget.delay), () {
+      if (mounted) _c.forward();
+    });
+  }
+
+  @override
+  void dispose() {
+    _c.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final words = widget.text.split(' ');
+    final rise = (widget.style.fontSize ?? 14) * 0.55;
+    return Wrap(
+      alignment: widget.align == TextAlign.center
+          ? WrapAlignment.center
+          : WrapAlignment.start,
+      children: [
+        for (var i = 0; i < words.length; i++)
+          _word(words[i], i, rise, words.length),
+      ],
+    );
+  }
+
+  Widget _word(String word, int i, double rise, int total) {
+    final start = (widget.stagger * i) / (_c.duration?.inMilliseconds ?? 1);
+    final end = start +
+        widget.duration / (_c.duration?.inMilliseconds ?? 1);
+    return AnimatedBuilder(
+      animation: _c,
+      builder: (_, __) {
+        final t = ((_c.value - start) / (end - start)).clamp(0.0, 1.0);
+        final e = Curves.easeOutCubic.transform(t);
+        return Padding(
+          padding: EdgeInsets.only(right: (widget.style.fontSize ?? 14) * 0.26),
+          child: Opacity(
+            opacity: e,
+            child: Transform.translate(
+              offset: Offset(0, rise * (1 - e)),
+              child: Text(word, style: widget.style),
+            ),
+          ),
+        );
+      },
+    );
+  }
+}
+
+/// Counts up to [value] on first build — used for the stat row.
+class AnimatedCount extends StatelessWidget {
+  const AnimatedCount(
+    this.value, {
+    super.key,
+    required this.style,
+    this.duration = const Duration(milliseconds: 950),
+  });
+
+  final int? value;
+  final TextStyle style;
+  final Duration duration;
+
+  @override
+  Widget build(BuildContext context) {
+    final target = (value ?? 0).toDouble();
+    return TweenAnimationBuilder<double>(
+      tween: Tween(begin: 0, end: target),
+      duration: duration,
+      curve: Curves.easeOutCubic,
+      builder: (_, v, __) => Text(formatCount(v.round()), style: style),
+    );
+  }
+}
+
+/// The ZaveDown mark: an angular, interlocking "ZD" monogram in the Flutter
+/// palette. Same geometry as the launcher icon (`tool/gen_icon.py`) — the "Z"
+/// and "D" share a seam, and the overlap is painted in the mid tone.
+class ZavLogo extends StatefulWidget {
+  const ZavLogo({super.key, this.height = 26, this.animated = true});
+
+  /// Height of the mark; the width follows the mark's own aspect ratio.
+  final double height;
+  final bool animated;
+
+  @override
+  State<ZavLogo> createState() => _ZavLogoState();
+}
+
+class _ZavLogoState extends State<ZavLogo> with SingleTickerProviderStateMixin {
+  late final AnimationController _c = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 1700),
+  )..repeat(reverse: true);
+
+  @override
+  void dispose() {
+    _c.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final size = Size(widget.height * _ZavMark.aspect, widget.height);
+    final painted = CustomPaint(
+      size: size,
+      painter: const _ZavMarkPainter(),
+    );
+    if (!widget.animated) return painted;
+    return AnimatedBuilder(
+      animation: _c,
+      // The mark itself never repaints — only the transform changes.
+      child: painted,
+      builder: (_, child) => Transform.scale(
+        scale: 1 + Curves.easeInOut.transform(_c.value) * 0.05,
+        child: child,
+      ),
+    );
+  }
+}
+
+/// Geometry in the 100-unit design space; the bounding box is (8,14)-(92,86).
+class _ZavMark {
+  static const double x0 = 8, y0 = 14, x1 = 92, y1 = 86;
+  static const double aspect = (x1 - x0) / (y1 - y0);
+
+  static const List<Offset> z = [
+    Offset(8, 14), Offset(48, 14), Offset(48, 29), Offset(28, 71), Offset(48, 71),
+    Offset(48, 86), Offset(8, 86), Offset(8, 71), Offset(28, 29), Offset(8, 29),
+  ];
+  static const Rect stem = Rect.fromLTRB(44, 14, 58, 86);
+  static const List<Offset> bowl = [
+    Offset(58, 14), Offset(78, 14), Offset(92, 32), Offset(92, 68),
+    Offset(78, 86), Offset(58, 86),
+  ];
+  static const List<Offset> hole = [
+    Offset(58, 29), Offset(74, 29), Offset(80, 42), Offset(80, 58),
+    Offset(74, 71), Offset(58, 71),
+  ];
+}
+
+class _ZavMarkPainter extends CustomPainter {
+  const _ZavMarkPainter();
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final k = size.height / (_ZavMark.y1 - _ZavMark.y0);
+    Offset p(double x, double y) =>
+        Offset((x - _ZavMark.x0) * k, (y - _ZavMark.y0) * k);
+    Offset q(Offset o) => p(o.dx, o.dy);
+
+    final stem = Path()
+      ..addRect(Rect.fromPoints(q(_ZavMark.stem.topLeft), q(_ZavMark.stem.bottomRight)));
+    final bowl = Path()..addPolygon(_ZavMark.bowl.map(q).toList(), true);
+    final hole = Path()..addPolygon(_ZavMark.hole.map(q).toList(), true);
+    final dPath = Path.combine(
+      PathOperation.difference,
+      Path.combine(PathOperation.union, stem, bowl),
+      hole,
+    );
+    final zPath = Path()..addPolygon(_ZavMark.z.map(q).toList(), true);
+
+    canvas.drawPath(dPath, Paint()..color = ZavColors.brandDark);
+    canvas.drawPath(zPath, Paint()..color = ZavColors.brandLight);
+    canvas.drawPath(
+      Path.combine(PathOperation.intersect, zPath, dPath),
+      Paint()..color = ZavColors.brandMid,
+    );
+  }
+
+  @override
+  bool shouldRepaint(covariant _ZavMarkPainter oldDelegate) => false;
+}
+
+/// Fade + slight rise page transition, so navigation matches the card motion.
+Route<T> zavRoute<T>(Widget page) => PageRouteBuilder<T>(
+      transitionDuration: const Duration(milliseconds: 300),
+      reverseTransitionDuration: const Duration(milliseconds: 220),
+      pageBuilder: (_, __, ___) => page,
+      transitionsBuilder: (_, animation, __, child) {
+        final curved = CurvedAnimation(parent: animation, curve: Curves.easeOutCubic);
+        return FadeTransition(
+          opacity: curved,
+          child: SlideTransition(
+            position: Tween(begin: const Offset(0, 0.035), end: Offset.zero)
+                .animate(curved),
+            child: child,
+          ),
+        );
+      },
+    );

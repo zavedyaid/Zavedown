@@ -25,6 +25,11 @@ class ZavColors {
 
   static const ok = Color(0xFF128A4B);
   static const warn = Color(0xFFB26A00);
+
+  // Logo mark — the interlocking "ZD" monogram (see tool/gen_icon.py).
+  static const brandLight = Color(0xFF54C5F8);
+  static const brandDark = Color(0xFF01579B);
+  static const brandMid = Color(0xFF29B6F6);
 }
 
 class ZavTheme {

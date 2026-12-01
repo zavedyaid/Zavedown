@@ -54,9 +54,6 @@ class _AboutScreenState extends State<AboutScreen> {
                     _sectionTitle('TEKNOLOGI', dark),
                     _techCard(dark),
                     const SizedBox(height: 24),
-                    _sectionTitle('SUMBER SCRAPE', dark),
-                    _sourcesCard(dark),
-                    const SizedBox(height: 24),
                     _sectionTitle('CATATAN', dark),
                     _noteCard(dark),
                     const SizedBox(height: 30),
@@ -103,15 +100,7 @@ class _AboutScreenState extends State<AboutScreen> {
           children: [
             Row(
               children: [
-                Container(
-                  width: 52,
-                  height: 52,
-                  decoration: BoxDecoration(
-                    color: ZavColors.accent,
-                    border: Border.all(color: line, width: 2),
-                  ),
-                  child: const Icon(Icons.download_rounded, size: 28, color: Colors.white),
-                ),
+                const ZavLogo(height: 46, animated: true),
                 const SizedBox(width: 12),
                 Expanded(
                   child: Column(
@@ -264,40 +253,6 @@ class _AboutScreenState extends State<AboutScreen> {
                   ],
                 ),
               ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  Widget _sourcesCard(bool dark) {
-    return EnterFade(
-      delay: const Duration(milliseconds: 140),
-      child: NeoCard(
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Wrap(
-              spacing: 8,
-              runSpacing: 8,
-              children: const [
-                NeoTag(label: 'tikwm.com', icon: Icons.music_note),
-                NeoTag(label: 'snaptik.app', icon: Icons.bolt),
-                NeoTag(label: 'ssstik.io', icon: Icons.link),
-                NeoTag(label: 'fxtwitter', icon: Icons.close),
-              ],
-            ),
-            const SizedBox(height: 12),
-            Text(
-              'TikTok & Twitter/X sudah jalan. Platform lain sedang disiapkan — '
-              'tombolnya bakal aktif satu per satu.',
-              style: TextStyle(
-                fontFamily: 'DMMono',
-                fontSize: 11,
-                height: 1.6,
-                color: dark ? const Color(0xFFB4B4B8) : ZavColors.mutedFg,
-              ),
-            ),
           ],
         ),
       ),

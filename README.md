@@ -16,8 +16,17 @@ merah `#F02719`, font Anton + DM Mono + Nunito. Ada mode terang & gelap.
 
 Beranda berbentuk landing page: hero + status "System Status: Active", kartu
 input link, marquee daftar platform, section **How to Use** (4 langkah bergambar
-doodle), grid fitur, kartu Tentang, dan footer. Banyak animasi: loader
-kotak-berputar, pulsing dot, entrance fade, marquee berjalan.
+doodle), grid fitur, kartu Tentang, dan footer.
+
+Animasi: logo beranimasi (panah naik-turun), headline muncul kata per kata,
+angka statistik menghitung naik, tombol & kartu "tekan ke dalam shadow",
+pergantian halaman fade + naik, loader kotak-berputar, pulsing dot, marquee
+berjalan, chip "ada link di clipboard" yang muncul sendiri saat app dibuka lagi.
+
+Logo: monogram **ZD** bersambung (angular, huruf Z dan D menyatu) dengan palet
+biru — dipakai sebagai ikon launcher (legacy + adaptive Android 8+, backing
+putih) sekaligus logo in-app, jadi ikon dan header pakai mark yang sama.
+Digenerate oleh `tool/gen_icon.py`.
 
 ## Fitur
 
@@ -41,6 +50,8 @@ kotak-berputar, pulsing dot, entrance fade, marquee berjalan.
   di beranda, plus marquee daftar platform.
 - **Tentang** — info aplikasi + pembuat.
 - **Notifikasi pengembangan** — popup sekali di pembukaan pertama.
+- **Chip clipboard** — begitu app dibuka lagi, link yang ada di clipboard
+  langsung ditawarkan sebagai chip sekali-tap di atas kolom input.
 - **Auto update** — cek versi baru saat dibuka (throttled), unduh + verifikasi
   SHA-256, lalu serahkan ke installer Android. Manual lewat Pengaturan >
   Periksa update.
@@ -48,13 +59,14 @@ kotak-berputar, pulsing dot, entrance fade, marquee berjalan.
 
 ## Cara ambil link (engine)
 
-ZaveDown pakai **rantai scraper on-device** — sumber pertama yang berhasil
-dipakai:
+ZaveDown pakai **rantai scraper on-device**: beberapa sumber dicoba berurutan,
+sumber pertama yang berhasil yang dipakai. Sumbernya sengaja tidak didaftar di
+sini maupun di dalam aplikasi.
 
-| Platform | Sumber (scrape) | Status |
-|---|---|---|
-| TikTok | `tikwm.com` (JSON: stats + komentar + musik) -> `snaptik.app` (challenge/AES + `X-Verify`) -> `ssstik.io` | langsung jalan |
-| Twitter / X | `fxtwitter.com` (JSON publik) | langsung jalan |
+| Platform | Status |
+|---|---|
+| TikTok (video, foto/slideshow, audio) | langsung jalan |
+| Twitter / X | langsung jalan |
 
 Platform lain (YouTube, Instagram, Facebook, Pinterest, dll) belum didukung
 karena tidak ada server fallback — link-nya akan ditolak dengan pesan yang
@@ -63,7 +75,7 @@ jelas. Daftar platform tampil di beranda sebagai target berikutnya.
 Semua request pakai User-Agent browser mobile, jadi lolos gate UA yang dipakai
 banyak situs downloader.
 
-Nambah situs scrape baru: buat class di `lib/services/providers/` yang
+Nambah sumber scrape baru: buat class di `lib/services/providers/` yang
 implement `DownloadProvider`, lalu daftarkan di `lib/services/engine.dart`.
 Tidak ada bagian lain yang perlu diubah.
 
@@ -114,12 +126,14 @@ lib/
     download_manager.dart  antrian unduhan (satu slot, FIFO) + schedule
     history_store.dart     riwayat unduhan persisten (galeri)
     updater.dart           cek + unduh + verifikasi APK update
-    providers/     tikwm, snaptik (challenge/AES), ssstik, fxtwitter
+    providers/     sumber scrape (nama sengaja tidak didaftar di dokumen publik)
   screens/         home, result, queue (Unduhan), gallery (Galeri), settings,
                    update, about
 assets/howto/      ilustrasi langkah (doodle tangan, di-generate)
-tool/              probe.dart (uji scraper di host), gen_howto.py (gambar)
+assets/brand/      logo aplikasi (di-generate)
+tool/              probe.dart (uji scraper di host), gen_howto.py, gen_icon.py
 ```
 
-Regenerate ilustrasi langkah: `python3 tool/gen_howto.py`.
+Regenerate aset: `python3 tool/gen_howto.py` (ilustrasi langkah),
+`python3 tool/gen_icon.py` (ikon launcher + logo brand).
 Uji scraper tanpa emulator: `dart run tool/probe.dart`.

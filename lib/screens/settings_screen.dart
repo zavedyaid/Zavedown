@@ -93,9 +93,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     _sectionTitle('ENGINE', dark),
                     NeoCard(
                       child: Text(
-                        'ZaveDown pakai scraper yang jalan langsung di HP — '
-                        'ssstik.io, tikwm.com, dan fxtwitter. Tidak ada server '
-                        'dan tidak perlu API key.',
+                        'ZaveDown pakai scraper yang jalan langsung di HP. '
+                        'Tidak ada server perantara dan tidak perlu API key.',
                         style: TextStyle(
                             fontFamily: 'DMMono',
                             fontSize: 11.5,
@@ -166,7 +165,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                           const SizedBox(height: 6),
                           const Text(
                             'Downloader yang scrape langsung di HP — tanpa server, '
-                            'tanpa API key. Sumber: ssstik.io, tikwm.com, fxtwitter.',
+                            'tanpa API key, tanpa login.',
                             style: TextStyle(fontFamily: 'DMMono', fontSize: 11, height: 1.5),
                           ),
                         ],

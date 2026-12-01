@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import 'anim.dart';
 import 'theme.dart';
 
 /// Warm off-white / near-black page with the faint dot grid api.zavedya.id uses.
@@ -39,7 +40,8 @@ class _DotPainter extends CustomPainter {
 }
 
 /// A bordered surface with a hard offset shadow — the signature card.
-class NeoCard extends StatelessWidget {
+/// With [onTap] it presses into its own shadow on touch.
+class NeoCard extends StatefulWidget {
   const NeoCard({
     super.key,
     required this.child,
@@ -60,34 +62,60 @@ class NeoCard extends StatelessWidget {
   final VoidCallback? onTap;
 
   @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final dark = theme.brightness == Brightness.dark;
-    final line = borderColor ?? (dark ? ZavColors.darkInk : ZavColors.ink);
-    final fill = color ?? (dark ? ZavColors.darkCard : ZavColors.card);
+  State<NeoCard> createState() => _NeoCardState();
+}
 
-    final box = Container(
-      width: width,
-      padding: padding,
+class _NeoCardState extends State<NeoCard> {
+  bool _down = false;
+
+  void _set(bool v) {
+    if (widget.onTap == null || _down == v) return;
+    setState(() => _down = v);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    final line = widget.borderColor ?? (dark ? ZavColors.darkInk : ZavColors.ink);
+    final fill = widget.color ?? (dark ? ZavColors.darkCard : ZavColors.card);
+    final shift = _down ? const Offset(2, 2) : Offset.zero;
+
+    final box = AnimatedContainer(
+      duration: const Duration(milliseconds: 90),
+      curve: Curves.easeOut,
+      width: widget.width,
+      padding: widget.padding,
+      transform: Matrix4.translationValues(shift.dx, shift.dy, 0),
       decoration: BoxDecoration(
         color: fill,
         border: Border.all(color: line, width: 2),
-        boxShadow: [BoxShadow(color: line, offset: offset, blurRadius: 0)],
+        boxShadow: [
+          BoxShadow(
+            color: line,
+            offset: _down
+                ? Offset(widget.offset.dx - 2, widget.offset.dy - 2)
+                : widget.offset,
+            blurRadius: 0,
+          ),
+        ],
       ),
-      child: child,
+      child: widget.child,
     );
 
-    if (onTap == null) return box;
+    if (widget.onTap == null) return box;
     return GestureDetector(
-      onTap: onTap,
+      onTap: widget.onTap,
+      onTapDown: (_) => _set(true),
+      onTapUp: (_) => _set(false),
+      onTapCancel: () => _set(false),
       behavior: HitTestBehavior.opaque,
       child: box,
     );
   }
 }
 
-/// Chunky bordered button. `filled` paints the accent.
-class NeoButton extends StatelessWidget {
+/// Chunky bordered button. `filled` paints the accent; presses into the shadow.
+class NeoButton extends StatefulWidget {
   const NeoButton({
     super.key,
     required this.label,
@@ -112,33 +140,44 @@ class NeoButton extends StatelessWidget {
   final bool small;
 
   @override
+  State<NeoButton> createState() => _NeoButtonState();
+}
+
+class _NeoButtonState extends State<NeoButton> {
+  bool _down = false;
+
+  @override
   Widget build(BuildContext context) {
     final dark = Theme.of(context).brightness == Brightness.dark;
     final line = dark ? ZavColors.darkInk : ZavColors.ink;
-    final fill = color ?? (filled ? ZavColors.accent : (dark ? ZavColors.darkCard : ZavColors.card));
-    final fg = textColor ?? (filled ? ZavColors.accentFg : (dark ? ZavColors.darkInk : ZavColors.ink));
-    final enabled = onTap != null && !busy;
+    final fill = widget.color ??
+        (widget.filled ? ZavColors.accent : (dark ? ZavColors.darkCard : ZavColors.card));
+    final fg = widget.textColor ??
+        (widget.filled ? ZavColors.accentFg : (dark ? ZavColors.darkInk : ZavColors.ink));
+    final enabled = widget.onTap != null && !widget.busy;
+    final pressed = _down && enabled;
+    final shift = pressed ? const Offset(3, 3) : Offset.zero;
 
     final content = Row(
-      mainAxisSize: expand ? MainAxisSize.max : MainAxisSize.min,
+      mainAxisSize: widget.expand ? MainAxisSize.max : MainAxisSize.min,
       mainAxisAlignment: MainAxisAlignment.center,
       children: [
-        if (busy)
+        if (widget.busy)
           SizedBox(
-            width: small ? 13 : 16,
-            height: small ? 13 : 16,
+            width: widget.small ? 13 : 16,
+            height: widget.small ? 13 : 16,
             child: CircularProgressIndicator(strokeWidth: 2, color: fg),
           )
-        else if (icon != null)
-          Icon(icon, size: small ? 15 : 18, color: fg),
-        if (icon != null || busy) const SizedBox(width: 8),
+        else if (widget.icon != null)
+          Icon(widget.icon, size: widget.small ? 15 : 18, color: fg),
+        if (widget.icon != null || widget.busy) const SizedBox(width: 8),
         Text(
-          label.toUpperCase(),
+          widget.label.toUpperCase(),
           style: TextStyle(
             fontFamily: 'DMMono',
             fontWeight: FontWeight.w500,
             letterSpacing: 0.5,
-            fontSize: small ? 11.5 : 13,
+            fontSize: widget.small ? 11.5 : 13,
             color: fg,
           ),
         ),
@@ -148,15 +187,30 @@ class NeoButton extends StatelessWidget {
     return Opacity(
       opacity: enabled ? 1 : 0.55,
       child: GestureDetector(
-        onTap: enabled ? onTap : null,
+        onTap: enabled ? widget.onTap : null,
+        onTapDown: enabled ? (_) => setState(() => _down = true) : null,
+        onTapUp: enabled ? (_) => setState(() => _down = false) : null,
+        onTapCancel: enabled ? () => setState(() => _down = false) : null,
         behavior: HitTestBehavior.opaque,
-        child: Container(
-          padding: EdgeInsets.symmetric(horizontal: small ? 12 : 16, vertical: small ? 9 : 13),
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 90),
+          curve: Curves.easeOut,
+          transform: Matrix4.translationValues(shift.dx, shift.dy, 0),
+          padding: EdgeInsets.symmetric(
+              horizontal: widget.small ? 12 : 16, vertical: widget.small ? 9 : 13),
           decoration: BoxDecoration(
             color: fill,
             border: Border.all(color: line, width: 2),
             boxShadow: enabled
-                ? [BoxShadow(color: line, offset: ZavTheme.shadowBtn, blurRadius: 0)]
+                ? [
+                    BoxShadow(
+                      color: line,
+                      offset: pressed
+                          ? const Offset(1, 1)
+                          : ZavTheme.shadowBtn,
+                      blurRadius: 0,
+                    ),
+                  ]
                 : null,
           ),
           child: content,
@@ -205,11 +259,17 @@ class NeoTag extends StatelessWidget {
   }
 }
 
-/// The page header bar — white, thick bottom border, title left, actions right.
+/// The page header bar — logo, title left, actions right.
 class NeoHeader extends StatelessWidget {
-  const NeoHeader({super.key, this.title = 'ZaveDown', this.actions = const []});
+  const NeoHeader({
+    super.key,
+    this.title = 'ZaveDown',
+    this.actions = const [],
+    this.showLogo = true,
+  });
   final String title;
   final List<Widget> actions;
+  final bool showLogo;
 
   @override
   Widget build(BuildContext context) {
@@ -217,30 +277,28 @@ class NeoHeader extends StatelessWidget {
     final line = dark ? ZavColors.darkInk : ZavColors.ink;
     final fill = dark ? ZavColors.darkCard : ZavColors.card;
     return Container(
-      padding: const EdgeInsets.fromLTRB(16, 14, 12, 14),
+      padding: const EdgeInsets.fromLTRB(14, 12, 10, 12),
       decoration: BoxDecoration(
         color: fill,
         border: Border(bottom: BorderSide(color: line, width: 2)),
       ),
       child: Row(
         children: [
-          Container(
-            width: 30,
-            height: 30,
-            decoration: BoxDecoration(
-              color: ZavColors.accent,
-              border: Border.all(color: line, width: 2),
-            ),
-            child: const Icon(Icons.download_rounded, size: 17, color: Colors.white),
-          ),
-          const SizedBox(width: 10),
-          Text(
-            title.toUpperCase(),
-            style: TextStyle(
-              fontFamily: 'Anton',
-              fontSize: 20,
-              letterSpacing: 1,
-              color: dark ? ZavColors.darkInk : ZavColors.ink,
+          if (showLogo) ...[
+            const ZavLogo(height: 26),
+            const SizedBox(width: 9),
+          ],
+          Flexible(
+            child: Text(
+              title.toUpperCase(),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontFamily: 'Anton',
+                fontSize: 19,
+                letterSpacing: 0.8,
+                color: dark ? ZavColors.darkInk : ZavColors.ink,
+              ),
             ),
           ),
           const Spacer(),
@@ -251,7 +309,7 @@ class NeoHeader extends StatelessWidget {
   }
 }
 
-class IconSquare extends StatelessWidget {
+class IconSquare extends StatefulWidget {
   const IconSquare({super.key, required this.icon, this.onTap, this.color, this.badge});
   final IconData icon;
   final VoidCallback? onTap;
@@ -261,22 +319,40 @@ class IconSquare extends StatelessWidget {
   final int? badge;
 
   @override
+  State<IconSquare> createState() => _IconSquareState();
+}
+
+class _IconSquareState extends State<IconSquare> {
+  bool _down = false;
+
+  @override
   Widget build(BuildContext context) {
     final dark = Theme.of(context).brightness == Brightness.dark;
     final line = dark ? ZavColors.darkInk : ZavColors.ink;
-    final box = Container(
+    final shift = _down ? const Offset(2, 2) : Offset.zero;
+
+    final box = AnimatedContainer(
+      duration: const Duration(milliseconds: 90),
+      curve: Curves.easeOut,
       width: 34,
       height: 34,
-      margin: const EdgeInsets.only(left: 8),
+      margin: const EdgeInsets.only(left: 6),
+      transform: Matrix4.translationValues(shift.dx, shift.dy, 0),
       decoration: BoxDecoration(
-        color: color ?? Colors.transparent,
+        color: widget.color ?? Colors.transparent,
         border: Border.all(color: line, width: 2),
       ),
-      child: Icon(icon, size: 17, color: dark ? ZavColors.darkInk : ZavColors.ink),
+      child: Icon(widget.icon,
+          size: 17, color: dark ? ZavColors.darkInk : ZavColors.ink),
     );
-    final count = badge ?? 0;
+
+    final count = widget.badge ?? 0;
     return GestureDetector(
-      onTap: onTap,
+      onTap: widget.onTap,
+      onTapDown: widget.onTap == null ? null : (_) => setState(() => _down = true),
+      onTapUp: widget.onTap == null ? null : (_) => setState(() => _down = false),
+      onTapCancel:
+          widget.onTap == null ? null : () => setState(() => _down = false),
       behavior: HitTestBehavior.opaque,
       child: count <= 0
           ? box

@@ -114,8 +114,7 @@ jobs:
             - Preview lengkap: video/slideshow, caption + salin, author + stats, 3 komentar teratas.
             - Pilih format & kualitas: Video HD tanpa watermark, Video Standard, Audio MP3.
             - Download priority (Low/Medium/High) + jadwalkan unduhan.
-            - Sumber: tikwm.com, snaptik.app, ssstik.io, fxtwitter — murni scraper on-device.
-            - Tanpa server, tanpa `api.zavedya.id`, tanpa API key.
+            - Murni scraper on-device — tanpa server, tanpa `api.zavedya.id`, tanpa API key.
             - TikTok + Twitter/X. Platform lain menyusul.
 
             APK terpasang lewat `zavedown.apk` (nama tetap). Aplikasi lama bisa

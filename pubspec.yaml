@@ -1,7 +1,7 @@
 name: zavedown
 description: "ZaveDown - downloader scrape langsung di HP."
 publish_to: 'none'
-version: 1.3.0+10300
+version: 1.4.0+10400
 
 environment:
   sdk: ^3.14.0
@@ -29,6 +29,7 @@ flutter:
   uses-material-design: true
   assets:
     - assets/howto/
+    - assets/brand/
   fonts:
     - family: Anton
       fonts:
