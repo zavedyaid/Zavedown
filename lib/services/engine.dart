@@ -1,10 +1,14 @@
 import '../models/media.dart';
 import 'platform.dart';
+import 'providers/facebook.dart';
 import 'providers/fxtwitter.dart';
+import 'providers/instagram.dart';
+import 'providers/pinterest.dart';
 import 'providers/provider.dart';
 import 'providers/snaptik.dart';
 import 'providers/ssstik.dart';
 import 'providers/tikwm.dart';
+import 'providers/youtube.dart';
 
 /// Runs the on-device scraper chain for a link. Everything happens on the
 /// phone — there is no server in the loop. The first provider that resolves
@@ -17,6 +21,10 @@ class DownloadEngine {
     SnaptikProvider(),
     SsstikProvider(),
     FxTwitterProvider(),
+    YoutubeProvider(),
+    FacebookProvider(),
+    InstagramProvider(),
+    PinterestProvider(),
   ];
 
   /// Platforms at least one scraper can attempt.
@@ -30,8 +38,8 @@ class DownloadEngine {
     if (chain.isEmpty) {
       throw ResolveError(
         'Platform ${platformLabel(kind)} belum didukung. ZaveDown pakai scraper '
-        'langsung di HP (tanpa server) — saat ini jalan untuk TikTok dan '
-        'Twitter/X.',
+        'langsung di HP (tanpa server) — saat ini jalan untuk TikTok, '
+        'Twitter/X, YouTube, Facebook, Instagram, dan Pinterest.',
       );
     }
 

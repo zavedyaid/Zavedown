@@ -19,11 +19,21 @@ Future<void> checkAndPromptUpdate(
     info = await Updater.check();
     await config.markUpdateChecked();
   } catch (e) {
+    debugPrint('ZaveDown: update check failed -> $e');
     if (manual) {
       messenger.showSnackBar(SnackBar(content: Text(e.toString())));
     }
     return;
   }
+  debugPrint(
+    'ZaveDown: update check -> published=${info?.versionName} '
+    'code=${info?.versionCodeForThisDevice} abi=${Updater.deviceAbi} '
+    'installed=${await Updater.installedVersionCode()}',
+  );
+
+  // Publishing the result closes (or opens) the media-download gate for the
+  // whole app before any dialog is shown.
+  updateGate.value = info;
 
   if (!context.mounted) return;
   if (info == null) {
@@ -105,8 +115,21 @@ class _UpdateDialogState extends State<_UpdateDialog> {
             const SizedBox(height: 10),
             Text(
               'Versi baru v${widget.info.versionName} sudah rilis. Unduh dan '
-              'pasang langsung dari sini.',
+              'pasang langsung dari sini — yang ke-download cuma versi buat HP '
+              'kamu, jadi jauh lebih kecil dari APK penuh.',
               style: TextStyle(fontFamily: 'DMMono', fontSize: 12, height: 1.5, color: sub),
+            ),
+            const SizedBox(height: 10),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                NeoTag(
+                  label: Updater.deviceAbi.isEmpty ? 'universal' : Updater.deviceAbi,
+                  icon: Icons.memory,
+                ),
+                const NeoTag(label: 'download lebih kecil', icon: Icons.speed),
+              ],
             ),
             if (_busy) ...[
               const SizedBox(height: 16),

@@ -67,13 +67,14 @@ sini maupun di dalam aplikasi.
 |---|---|
 | TikTok (video, foto/slideshow, audio) | langsung jalan |
 | Twitter / X | langsung jalan |
-
-Platform lain (YouTube, Instagram, Facebook, Pinterest, dll) belum didukung
-karena tidak ada server fallback — link-nya akan ditolak dengan pesan yang
-jelas. Daftar platform tampil di beranda sebagai target berikutnya.
+| YouTube (video, audio m4a) | langsung jalan |
+| Facebook (video HD/SD) | langsung jalan |
+| Pinterest (video, gambar) | langsung jalan |
+| Instagram (post/reel) | lewat embed publik — lihat catatan |
 
 Semua request pakai User-Agent browser mobile, jadi lolos gate UA yang dipakai
-banyak situs downloader.
+banyak situs downloader. Instagram membalas login-wall untuk koneksi datacenter,
+jadi jalur itu hanya bisa dipastikan dari perangkat sungguhan.
 
 Nambah sumber scrape baru: buat class di `lib/services/providers/` yang
 implement `DownloadProvider`, lalu daftarkan di `lib/services/engine.dart`.
@@ -87,10 +88,42 @@ Aplikasi membandingkan `versionCode` terpasang dengan manifest rilis:
 https://github.com/zavedyaid/zavedown/releases/latest/download/latest.json
 ```
 
-Setiap rilis menerbitkan `zavedown.apk` (nama tetap) + `latest.json`
-(`versionCode`, `versionName`, `apkUrl`, `sha256`). APK diverifikasi SHA-256
-sebelum diserahkan ke installer Android. Signing release pakai keystore tetap
-(secret `KEYSTORE_BASE64`) — kalau keystore berubah, update in-place gagal.
+Rilis sekarang dipecah **per ABI** (`--split-per-abi`), jadi HP cuma mengunduh
+APK yang memuat native library miliknya — jauh lebih kecil dari APK penuh.
+Manifest memuat URL + `sha256` + `versionCode` untuk tiap ABI:
+
+```json
+{
+  "versionCode": 10500,
+  "versionName": "1.5.0",
+  "apkUrl": "…/zavedown.apk",
+  "sha256": "…",
+  "abis": {
+    "arm64-v8a":   { "url": "…/zavedown-arm64-v8a.apk",   "sha256": "…", "versionCode": 12500 },
+    "armeabi-v7a": { "url": "…/zavedown-armeabi-v7a.apk", "sha256": "…", "versionCode": 11500 },
+    "x86_64":      { "url": "…/zavedown-x86_64.apk",      "sha256": "…", "versionCode": 14500 }
+  }
+}
+```
+
+`--split-per-abi` memberi tiap APK `versionCode = base + offset ABI` (arm64
++2000, x86_64 +4000). Karena itu app membandingkan **versionCode milik ABI-nya**
+(`abis[<abi>].versionCode`), bukan angka di root manifest — kalau salah, app
+mengira dirinya lebih baru dari rilis dan update-nya tidak pernah muncul.
+`zavedown.apk` (nama tetap, varian arm64) tetap diterbitkan untuk klien lama
+yang belum mengenal `abis`.
+
+APK diverifikasi SHA-256 sebelum diserahkan ke installer Android. Signing
+release pakai keystore tetap (secret `KEYSTORE_BASE64`) — kalau keystore
+berubah, update in-place gagal.
+
+### Update wajib
+
+Begitu cek update menemukan versi lebih baru, app memasang gate di seluruh
+entry point unduhan: tombol Download di beranda dan di layar hasil berubah jadi
+"Update dulu" dan tidak bisa ditekan sampai app-nya di-update. Alasannya:
+scraper yang ketinggalan versi adalah sumber kegagalan download yang paling
+sering, jadi lebih baik memaksa update daripada membiarkan unduhan gagal.
 
 ## Build
 
@@ -131,9 +164,11 @@ lib/
                    update, about
 assets/howto/      ilustrasi langkah (doodle tangan, di-generate)
 assets/brand/      logo aplikasi (di-generate)
-tool/              probe.dart (uji scraper di host), gen_howto.py, gen_icon.py
+tool/              probe.dart + probe_platforms.dart (uji scraper di host),
+                   gen_howto.py, gen_icon.py
 ```
 
 Regenerate aset: `python3 tool/gen_howto.py` (ilustrasi langkah),
 `python3 tool/gen_icon.py` (ikon launcher + logo brand).
-Uji scraper tanpa emulator: `dart run tool/probe.dart`.
+Uji scraper tanpa emulator: `dart run tool/probe.dart` (TikTok + Twitter/X),
+`dart run tool/probe_platforms.dart` (YouTube, Facebook, Pinterest, Instagram).

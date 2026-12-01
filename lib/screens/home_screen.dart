@@ -51,20 +51,21 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   /// A link sitting in the clipboard that the user hasn't pasted yet.
   String? _clipUrl;
 
-  static const _platforms = <(IconData, String)>[
-    (Icons.music_note, 'TikTok'),
-    (Icons.camera_alt_outlined, 'Instagram'),
-    (Icons.facebook, 'Facebook'),
-    (Icons.close, 'Twitter/X'),
-    (Icons.play_circle_outline, 'YouTube'),
-    (Icons.add_to_drive, 'Google Drive'),
-    (Icons.brush_outlined, 'Pixiv'),
-    (Icons.live_tv_outlined, 'Bilibili'),
-    (Icons.push_pin_outlined, 'Pinterest'),
-    (Icons.cloud_outlined, 'Mega'),
-    (Icons.folder_shared_outlined, 'Sfile'),
-    (Icons.videocam_outlined, 'Snack'),
-    (Icons.movie_filter_outlined, 'CapCut'),
+  /// (icon, label, live) — `live` means a scraper in the engine handles it.
+  static const _platforms = <(IconData, String, bool)>[
+    (Icons.music_note, 'TikTok', true),
+    (Icons.play_circle_outline, 'YouTube', true),
+    (Icons.facebook, 'Facebook', true),
+    (Icons.close, 'Twitter/X', true),
+    (Icons.camera_alt_outlined, 'Instagram', true),
+    (Icons.push_pin_outlined, 'Pinterest', true),
+    (Icons.add_to_drive, 'Google Drive', false),
+    (Icons.brush_outlined, 'Pixiv', false),
+    (Icons.live_tv_outlined, 'Bilibili', false),
+    (Icons.cloud_outlined, 'Mega', false),
+    (Icons.folder_shared_outlined, 'Sfile', false),
+    (Icons.videocam_outlined, 'Snack', false),
+    (Icons.movie_filter_outlined, 'CapCut', false),
   ];
 
   @override
@@ -74,8 +75,13 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     WidgetsBinding.instance.addObserver(this);
     WidgetsBinding.instance.addPostFrameCallback((_) async {
       if (!mounted) return;
+      // The update check runs FIRST and unconditionally — it is what gates the
+      // download buttons, so a first launch must not skip it. (The old code
+      // returned early after the dev notice, which is exactly how "the update
+      // never shows up on open" happens.)
+      await checkAndPromptUpdate(context, widget.config);
+      if (!mounted) return;
       if (!widget.config.devNoticeSeen) {
-        if (!mounted) return;
         await showDialog<void>(
           context: context,
           barrierDismissible: false,
@@ -84,11 +90,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         // Only mark it seen once the user actually dismissed it, so a dialog
         // that fails to show is retried next launch instead of vanishing.
         await widget.config.markDevNoticeSeen();
-        return;
       }
-      if (Updater.dueForAutoCheck(widget.config.lastUpdateCheck)) {
-        checkAndPromptUpdate(context, widget.config);
-      }
+      if (!mounted) return;
       _checkClipboard();
     });
   }
@@ -303,6 +306,11 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                         const SizedBox(height: 14),
                         _statusBar(dark),
                         const SizedBox(height: 18),
+                        ValueListenableBuilder<UpdateInfo?>(
+                          valueListenable: updateGate,
+                          builder: (_, pending, __) =>
+                              pending == null ? const SizedBox.shrink() : _updateBanner(pending),
+                        ),
                         _inputCard(),
                         const SizedBox(height: 16),
                         _platformMarquee(),
@@ -416,6 +424,63 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     );
   }
 
+  /// Blocks the page while a newer build is pending — downloading media on an
+  /// outdated scraper is what breaks, so the buttons stay off until it's done.
+  Widget _updateBanner(UpdateInfo info) {
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    final line = dark ? ZavColors.darkInk : ZavColors.ink;
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 16),
+      child: EnterFade(
+        offset: const Offset(0, -0.06),
+        child: Container(
+          padding: const EdgeInsets.all(12),
+          decoration: BoxDecoration(
+            color: ZavColors.accent,
+            border: Border.all(color: line, width: 2),
+            boxShadow: [BoxShadow(color: line, offset: ZavTheme.shadowCard, blurRadius: 0)],
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  const Icon(Icons.system_update_alt, size: 17, color: Colors.white),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      'UPDATE v${info.versionName} TERSEDIA',
+                      style: const TextStyle(
+                          fontFamily: 'Anton',
+                          fontSize: 15,
+                          letterSpacing: 0.5,
+                          color: Colors.white),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 6),
+              const Text(
+                'Download dimatikan sampai app-nya di-update — biar scrapernya '
+                'gak ketinggalan versi.',
+                style: TextStyle(
+                    fontFamily: 'DMMono', fontSize: 11, height: 1.5, color: Colors.white),
+              ),
+              const SizedBox(height: 10),
+              NeoButton(
+                label: 'Update sekarang',
+                icon: Icons.download,
+                small: true,
+                color: dark ? ZavColors.darkCard : ZavColors.card,
+                onTap: () => checkAndPromptUpdate(context, widget.config),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
   Widget _inputCard() {
     return NeoCard(
       padding: const EdgeInsets.all(14),
@@ -438,12 +503,10 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
             children: [
               NeoButton(label: 'Tempel', icon: Icons.content_paste, small: true, onTap: _paste),
               const Spacer(),
-              NeoButton(
-                label: _busy ? 'Mencari…' : 'Download',
-                icon: Icons.arrow_downward,
-                filled: true,
+              DownloadGateButton(
                 busy: _busy,
-                onTap: _busy ? null : () => _submit(),
+                onDownload: () => _submit(),
+                onBlocked: () => checkAndPromptUpdate(context, widget.config),
               ),
             ],
           ),
@@ -526,8 +589,13 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         const SizedBox(height: 10),
         Marquee(
           children: [
-            for (final (icon, label) in _platforms)
-              NeoTag(label: label, icon: icon),
+            for (final (icon, label, live) in _platforms)
+              NeoTag(
+                label: live ? label : '$label · segera',
+                icon: icon,
+                color: live ? ZavColors.accent : null,
+                textColor: live ? Colors.white : null,
+              ),
           ],
         ),
       ],

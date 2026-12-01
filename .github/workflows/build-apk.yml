@@ -73,35 +73,69 @@ jobs:
             echo "ZAVEDOWN_KEY_PASSWORD=${{ secrets.KEY_PASSWORD }}"
           } >> "$GITHUB_ENV"
 
-      - name: Build release APK
+      # Split per ABI: each APK carries only the native libraries that device
+      # runs, which roughly halves the self-update download.
+      - name: Build release APKs
         run: |
           flutter build apk --release \
+            --split-per-abi \
+            --target-platform android-arm,android-arm64,android-x64 \
             --build-name="${{ steps.ver.outputs.name }}" \
             --build-number="${{ steps.ver.outputs.code }}" \
             --dart-define=UPDATE_REPO=${{ github.repository }}
 
       - name: Stage assets
         run: |
+          set -euo pipefail
           mkdir -p dist
-          # FIXED filename so the self-update URL never changes between releases.
-          cp build/app/outputs/flutter-apk/app-release.apk dist/zavedown.apk
-          cp dist/zavedown.apk "dist/ZaveDown-${{ steps.ver.outputs.name }}.apk"
-          SHA="$(sha256sum dist/zavedown.apk | cut -d' ' -f1)"
+          OUT=build/app/outputs/flutter-apk
+          BASE="https://github.com/${{ github.repository }}/releases/latest/download"
+
+          cp "$OUT/app-arm64-v8a-release.apk"   dist/zavedown-arm64-v8a.apk
+          cp "$OUT/app-armeabi-v7a-release.apk" dist/zavedown-armeabi-v7a.apk
+          cp "$OUT/app-x86_64-release.apk"      dist/zavedown-x86_64.apk
+
+          # Fixed name, kept for clients older than the per-ABI manifest.
+          # 64-bit ARM is the default: every phone that can run this app is arm64.
+          cp dist/zavedown-arm64-v8a.apk dist/zavedown.apk
+          cp dist/zavedown-arm64-v8a.apk "dist/ZaveDown-${{ steps.ver.outputs.name }}-arm64-v8a.apk"
+
+          SHA64="$(sha256sum dist/zavedown-arm64-v8a.apk | cut -d' ' -f1)"
+          SHA32="$(sha256sum dist/zavedown-armeabi-v7a.apk | cut -d' ' -f1)"
+          SHAX="$(sha256sum dist/zavedown-x86_64.apk | cut -d' ' -f1)"
+
+          # --split-per-abi stamps each APK with base + abiOffset, so the real
+          # versionCode must be read back from the APK, not assumed. The app
+          # compares its installed code against the one for its own ABI.
+          AAPT2="$(ls "${ANDROID_HOME:-$ANDROID_SDK_ROOT}"/build-tools/*/aapt2 2>/dev/null | sort -V | tail -1)"
+          vc() { "$AAPT2" dump badging "$1" | sed -n "s/^package:.*versionCode='\([0-9]*\)'.*/\1/p"; }
+          VC64="$(vc dist/zavedown-arm64-v8a.apk)"
+          VC32="$(vc dist/zavedown-armeabi-v7a.apk)"
+          VCX="$(vc dist/zavedown-x86_64.apk)"
+          echo "versionCodes: arm64=$VC64 arm32=$VC32 x86_64=$VCX"
+
           cat > dist/latest.json <<EOF
           {
             "versionCode": ${{ steps.ver.outputs.code }},
             "versionName": "${{ steps.ver.outputs.name }}",
-            "apkUrl": "https://github.com/${{ github.repository }}/releases/latest/download/zavedown.apk",
-            "sha256": "$SHA"
+            "apkUrl": "$BASE/zavedown.apk",
+            "sha256": "$SHA64",
+            "abis": {
+              "arm64-v8a": { "url": "$BASE/zavedown-arm64-v8a.apk", "sha256": "$SHA64", "versionCode": $VC64 },
+              "armeabi-v7a": { "url": "$BASE/zavedown-armeabi-v7a.apk", "sha256": "$SHA32", "versionCode": $VC32 },
+              "x86_64": { "url": "$BASE/zavedown-x86_64.apk", "sha256": "$SHAX", "versionCode": $VCX }
+            }
           }
           EOF
+
           cat dist/latest.json
+          ls -lh dist
 
       - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:
           name: zavedown-apk
-          path: dist/ZaveDown-*.apk
+          path: dist/zavedown-*.apk
 
       - name: Publish release
         if: startsWith(github.ref, 'refs/tags/v')
@@ -111,15 +145,19 @@ jobs:
           body: |
             ZaveDown ${{ steps.ver.outputs.name }} — downloader all-in-one yang **scrape langsung di HP**.
 
-            - Preview lengkap: video/slideshow, caption + salin, author + stats, 3 komentar teratas.
-            - Pilih format & kualitas: Video HD tanpa watermark, Video Standard, Audio MP3.
-            - Download priority (Low/Medium/High) + jadwalkan unduhan.
-            - Murni scraper on-device — tanpa server, tanpa `api.zavedya.id`, tanpa API key.
-            - TikTok + Twitter/X. Platform lain menyusul.
+            - Platform: **TikTok, YouTube, Facebook, Twitter/X, Pinterest, Instagram**.
+            - Preview lengkap: video/slideshow, caption + salin, author + stats.
+            - Pilih format & kualitas: video, audio, atau gambar.
+            - Murni scraper on-device — tanpa server, tanpa API key.
+            - APK dipecah per ABI, jadi update-nya cuma ambil versi HP kamu (jauh lebih kecil dari 50 MB).
+            - Update wajib: begitu versi baru ada, tombol download otomatis mati sampai app-nya di-update.
 
-            APK terpasang lewat `zavedown.apk` (nama tetap). Aplikasi lama bisa
-            update sendiri dari dalam app.
+            APK terpasang lewat `zavedown.apk` (nama tetap, varian arm64).
+            Aplikasi lama bisa update sendiri dari dalam app.
           files: |
             dist/zavedown.apk
+            dist/zavedown-arm64-v8a.apk
+            dist/zavedown-armeabi-v7a.apk
+            dist/zavedown-x86_64.apk
             dist/latest.json
             dist/ZaveDown-*.apk

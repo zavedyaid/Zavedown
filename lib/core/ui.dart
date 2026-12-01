@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../services/updater.dart';
 import 'anim.dart';
 import 'theme.dart';
 
@@ -141,6 +142,61 @@ class NeoButton extends StatefulWidget {
 
   @override
   State<NeoButton> createState() => _NeoButtonState();
+}
+
+/// The one download button in the app. It watches [updateGate] and, while a
+/// newer build is pending, refuses to start a download — it reads "Update dulu",
+/// looks disabled, and routes the tap to [onBlocked] (the update dialog).
+///
+/// Every download entry point uses this, so the gate cannot be bypassed by
+/// adding a screen later and forgetting to wire it up.
+class DownloadGateButton extends StatelessWidget {
+  const DownloadGateButton({
+    super.key,
+    required this.onDownload,
+    required this.onBlocked,
+    this.busy = false,
+    this.expand = false,
+    this.small = false,
+    this.idleLabel = 'Download',
+    this.busyLabel = 'Mencari…',
+    this.idleIcon = Icons.arrow_downward,
+  });
+
+  final VoidCallback onDownload;
+
+  /// Called instead of [onDownload] while an update is pending.
+  final VoidCallback onBlocked;
+
+  final bool busy;
+  final bool expand;
+  final bool small;
+  final String idleLabel;
+  final String busyLabel;
+  final IconData idleIcon;
+
+  @override
+  Widget build(BuildContext context) {
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    return ValueListenableBuilder<UpdateInfo?>(
+      valueListenable: updateGate,
+      builder: (_, pending, __) {
+        final blocked = pending != null;
+        return NeoButton(
+          label: blocked ? 'Update dulu' : (busy ? busyLabel : idleLabel),
+          icon: blocked
+              ? Icons.system_update_alt
+              : (busy ? null : idleIcon),
+          filled: !blocked,
+          expand: expand,
+          small: small,
+          busy: busy,
+          color: blocked ? (dark ? ZavColors.darkMuted : ZavColors.muted) : null,
+          onTap: blocked ? onBlocked : (busy ? null : onDownload),
+        );
+      },
+    );
+  }
 }
 
 class _NeoButtonState extends State<NeoButton> {

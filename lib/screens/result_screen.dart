@@ -10,7 +10,9 @@ import '../core/ui.dart';
 import '../models/media.dart';
 import '../services/config.dart';
 import '../services/download_manager.dart';
+import '../services/updater.dart';
 import 'queue_screen.dart';
+import 'update_screen.dart';
 
 enum _Priority { low, medium, high }
 
@@ -692,16 +694,17 @@ class _ResultScreenState extends State<ResultScreen> {
   }
 
   Widget _actionRow() {
+    // A pending update disables every download entry point in the app.
+    final pending = updateGate.value;
+    final blocked = pending != null;
     return Row(
       children: [
         Expanded(
-          child: NeoButton(
-            label: 'Download',
-            icon: Icons.arrow_downward,
-            filled: true,
+          child: DownloadGateButton(
             expand: true,
             busy: _tasks[_selected]?.isActive ?? false,
-            onTap: (_tasks[_selected]?.isActive ?? false) ? null : _download,
+            onDownload: _download,
+            onBlocked: () => checkAndPromptUpdate(context, widget.config),
           ),
         ),
         const SizedBox(width: 10),
@@ -710,7 +713,7 @@ class _ResultScreenState extends State<ResultScreen> {
             label: 'Schedule',
             icon: Icons.alarm,
             expand: true,
-            onTap: _schedule,
+            onTap: blocked ? null : _schedule,
           ),
         ),
       ],
