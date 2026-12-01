@@ -1,27 +1,28 @@
-// Live probe of the Zavedya API provider — run with:
+// Live probe of the resolver chain — run with:
 //   dart run tool/probe_api.dart
-// Every link goes through api.zavedya.id; prints the mapped MediaResult.
-import 'package:zavedown/services/providers/zavedya.dart';
+// Every link is resolved on-device against the scraped upstreams (siputzx for
+// TikTok/IG/X/Facebook, the Invidious instance for YouTube); prints the mapped
+// MediaResult. Nothing here talks to api.zavedya.id.
+import 'package:zavedown/services/engine.dart';
 
 const cases = <(String, String)>[
-  ('tiktok', 'https://www.tiktok.com/@tiktok/video/7106594312292453675'),
+  ('tiktok', 'https://www.tiktok.com/@scout2015/video/6718335390845095173'),
   ('youtube', 'https://www.youtube.com/watch?v=dQw4w9WgXcQ'),
   ('youtu.be', 'https://youtu.be/dQw4w9WgXcQ'),
   ('twitter', 'https://x.com/NASA/status/2125641758432284978'),
   ('facebook', 'https://www.facebook.com/watch/?v=1677986407403540'),
   ('instagram', 'https://www.instagram.com/reel/DfpowZdlfMz/'),
   ('pinterest', 'https://www.pinterest.com/pin/664281013778109217/'),
-  ('dailymotion', 'https://www.dailymotion.com/video/x8jtdgv'),
 ];
 
 Future<void> main() async {
-  final provider = ZavedyaApiProvider();
+  const engine = DownloadEngine();
   for (final (label, url) in cases) {
     final sw = Stopwatch()..start();
     try {
-      final r = await provider.resolve(url);
-      print('OK   [$label] ${sw.elapsedMilliseconds}ms  platform=${r.platform} '
-          'title="${_t(r.title)}" author=${r.author}${r.authorHandle ?? ''}');
+      final r = await engine.resolve(url);
+      print('OK   [$label] ${sw.elapsedMilliseconds}ms  via=${r.provider} '
+          'platform=${r.platform} title="${_t(r.title)}" ${r.authorHandle ?? r.author ?? ''}');
       print('       dur=${r.durationLabel} slides=${r.slides.length} '
           'comments=${r.comments.length} stats v=${r.stats?.views} l=${r.stats?.likes}');
       for (final d in r.downloads.take(6)) {

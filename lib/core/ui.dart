@@ -4,7 +4,7 @@ import '../services/updater.dart';
 import 'anim.dart';
 import 'theme.dart';
 
-/// Warm off-white / near-black page with the faint dot grid api.zavedya.id uses.
+/// Warm off-white / near-black page with the faint dot grid the Zavedya UI uses.
 class DotBackground extends StatelessWidget {
   const DotBackground({super.key, required this.child});
   final Widget child;

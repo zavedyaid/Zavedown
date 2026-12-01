@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
 
-/// Design tokens lifted from api.zavedya.id — a neo-brutalist system:
+/// Design tokens from the Zavedya brand — a neo-brutalist system:
 /// sharp corners (radius 0), 2px hard borders, hard offset shadows, a single
 /// red accent on warm off-white / near-black.
 class ZavColors {

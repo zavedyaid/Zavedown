@@ -131,12 +131,13 @@ class Updater {
     if (abiOverride != null) return abiOverride!;
     try {
       final name = Abi.current().toString();
+      debugPrint('ZaveDown: raw Abi.current() = "$name"');
       if (name.endsWith('androidArm64')) return 'arm64-v8a';
       if (name.endsWith('androidArm')) return 'armeabi-v7a';
       if (name.endsWith('androidX64')) return 'x86_64';
       if (name.endsWith('androidIA32')) return 'x86';
-    } catch (_) {
-      // Not an Android device (e.g. a unit test host) — fall back to universal.
+    } catch (e) {
+      debugPrint('ZaveDown: Abi.current() threw -> $e');
     }
     return '';
   }

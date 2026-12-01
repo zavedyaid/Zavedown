@@ -125,7 +125,7 @@ class _AboutScreenState extends State<AboutScreen> {
             ),
             const SizedBox(height: 14),
             Text(
-              'Downloader all-in-one yang ambil video lewat Zavedya API. '
+              'Downloader all-in-one yang ambil video langsung di HP. '
               'Tempel link, pilih kualitas, simpan. Tanpa login, tanpa iklan '
               'yang nutupin layar.',
               style: TextStyle(
@@ -220,7 +220,7 @@ class _AboutScreenState extends State<AboutScreen> {
   Widget _techCard(bool dark) {
     const items = [
       'Flutter / Dart — satu basis kode untuk Android',
-      'Resolusi lewat Zavedya API (scraper on-device sebagai cadangan)',
+      'Resolusi on-device — tanpa server Zavedya di tengah',
       'Auto-update lewat GitHub Releases',
       'Neo-brutalist UI — sudut tajam, garis tebal, aksen merah',
     ];
@@ -264,8 +264,8 @@ class _AboutScreenState extends State<AboutScreen> {
       delay: const Duration(milliseconds: 180),
       child: NeoCard(
         child: Text(
-          'Resolusi link dibantu Zavedya API; file-nya langsung masuk ke HP '
-          'kamu sendiri. Link dan file tidak dikirim, tidak disimpan, dan '
+          'Resolusi link jalan di HP kamu sendiri; file-nya langsung masuk ke '
+          'penyimpanan kamu. Link dan file tidak dikirim, tidak disimpan, dan '
           'tidak dipublikasikan ke mana pun — cuma ada di perangkatmu. '
           'Gunakan buat simpan konten yang memang boleh kamu simpan.',
           style: TextStyle(

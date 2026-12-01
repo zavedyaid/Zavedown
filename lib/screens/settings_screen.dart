@@ -93,9 +93,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     _sectionTitle('ENGINE', dark),
                     NeoCard(
                       child: Text(
-                        'ZaveDown resolusi link lewat Zavedya API '
-                        '(api.zavedya.id). Kalau API sedang tak bisa dihubungi, '
-                        'scraper on-device dipakai sebagai cadangan.',
+                        'ZaveDown resolusi link langsung di HP — nggak lewat '
+                        'server Zavedya. TikTok / IG / X / Facebook ambil dari '
+                        'API scrape, YouTube dari Invidious, dan tiap platform '
+                        'punya jalur cadangan kalau sumber pertamanya down.',
                         style: TextStyle(
                             fontFamily: 'DMMono',
                             fontSize: 11.5,

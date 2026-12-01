@@ -10,10 +10,14 @@ const kBrowserUA =
 
 const kAppUA = 'ZaveDown/1.0 (Android)';
 
-/// Zavedya API (api.zavedya.id) — the server ZaveDown resolves links through.
-/// `kZavedyaApiKey` is the bundled key; `/v1/*` is the current version prefix.
-const kZavedyaApiBase = 'https://api.zavedya.id/v1';
-const kZavedyaApiKey = 'zav_ierne8';
+/// Scraped upstream APIs the app resolves links through directly — the same
+/// resolvers the Zavedya server calls, but hit from the phone (no key, no
+/// `api.zavedya.id` in the middle).
+///
+/// `kScrapeApiBase` serves `/api/d/{tiktok,sssinstagram,twitter,facebook}`;
+/// `kInvidiousBase` is the Invidious instance used as the YouTube fallback.
+const kScrapeApiBase = 'https://api.siputzx.my.id';
+const kInvidiousBase = 'https://yt.chocolatemoo53.com';
 
 class HttpError implements Exception {
   HttpError(this.message, [this.status]);
