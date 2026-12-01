@@ -41,10 +41,10 @@ void main() {
       _host(onDownload: () => downloads++, onBlocked: () => blocked++),
     );
 
-    expect(find.text('Download'), findsOneWidget);
-    expect(find.text('Update dulu'), findsNothing);
+    expect(find.text('DOWNLOAD'), findsOneWidget);
+    expect(find.text('UPDATE DULU'), findsNothing);
 
-    await tester.tap(find.text('Download'));
+    await tester.tap(find.text('DOWNLOAD'));
     expect(downloads, 1);
     expect(blocked, 0);
   });
@@ -58,10 +58,10 @@ void main() {
       _host(onDownload: () => downloads++, onBlocked: () => blocked++),
     );
 
-    expect(find.text('Update dulu'), findsOneWidget);
-    expect(find.text('Download'), findsNothing);
+    expect(find.text('UPDATE DULU'), findsOneWidget);
+    expect(find.text('DOWNLOAD'), findsNothing);
 
-    await tester.tap(find.text('Update dulu'));
+    await tester.tap(find.text('UPDATE DULU'));
     expect(downloads, 0, reason: 'a download must never start while blocked');
     expect(blocked, 1);
   });
@@ -75,14 +75,14 @@ void main() {
     await tester.pumpWidget(
       _host(onDownload: () => downloads++, onBlocked: () => blocked++),
     );
-    expect(find.text('Download'), findsOneWidget);
+    expect(find.text('DOWNLOAD'), findsOneWidget);
 
     // The launch-time check resolves while the user is looking at the screen.
     updateGate.value = _pending;
     await tester.pump();
 
-    expect(find.text('Update dulu'), findsOneWidget);
-    await tester.tap(find.text('Update dulu'));
+    expect(find.text('UPDATE DULU'), findsOneWidget);
+    await tester.tap(find.text('UPDATE DULU'));
     expect(downloads, 0);
     expect(blocked, 1);
   });
@@ -97,8 +97,8 @@ void main() {
       _host(onDownload: () => downloads++, onBlocked: () => blocked++, busy: true),
     );
 
-    expect(find.text('Mencari…'), findsOneWidget);
-    await tester.tap(find.text('Mencari…'));
+    expect(find.text('MENCARI…'), findsOneWidget);
+    await tester.tap(find.text('MENCARI…'));
     expect(downloads, 0);
     expect(blocked, 0);
   });
