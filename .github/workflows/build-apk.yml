@@ -109,11 +109,14 @@ jobs:
         with:
           name: ZaveDown ${{ steps.ver.outputs.name }}
           body: |
-            ZaveDown ${{ steps.ver.outputs.name }} — downloader yang **scrape langsung di HP**.
+            ZaveDown ${{ steps.ver.outputs.name }} — downloader all-in-one yang **scrape langsung di HP**.
 
-            - Sumber: ssstik.io, tikwm.com, fxtwitter — murni scraper on-device.
+            - Preview lengkap: video/slideshow, caption + salin, author + stats, 3 komentar teratas.
+            - Pilih format & kualitas: Video HD tanpa watermark, Video Standard, Audio MP3.
+            - Download priority (Low/Medium/High) + jadwalkan unduhan.
+            - Sumber: tikwm.com, snaptik.app, ssstik.io, fxtwitter — murni scraper on-device.
             - Tanpa server, tanpa `api.zavedya.id`, tanpa API key.
-            - TikTok + Twitter/X, kualitas terbaik tanpa watermark.
+            - TikTok + Twitter/X. Platform lain menyusul.
 
             APK terpasang lewat `zavedown.apk` (nama tetap). Aplikasi lama bisa
             update sendiri dari dalam app.

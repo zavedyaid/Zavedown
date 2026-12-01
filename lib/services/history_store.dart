@@ -3,6 +3,8 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../models/media.dart';
+
 /// One completed download, persisted so the gallery survives restarts.
 class HistoryRecord {
   HistoryRecord({
@@ -56,18 +58,6 @@ class HistoryRecord {
         sourceUrl: j['sourceUrl']?.toString(),
         quality: j['quality']?.toString(),
       );
-}
-
-String formatBytes(int bytes) {
-  if (bytes <= 0) return '?';
-  const units = ['B', 'KB', 'MB', 'GB'];
-  var value = bytes.toDouble();
-  var unit = 0;
-  while (value >= 1024 && unit < units.length - 1) {
-    value /= 1024;
-    unit++;
-  }
-  return '${value >= 100 || unit == 0 ? value.toStringAsFixed(0) : value.toStringAsFixed(1)} ${units[unit]}';
 }
 
 /// Persists the download gallery in SharedPreferences and notifies listeners

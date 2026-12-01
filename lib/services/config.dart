@@ -13,6 +13,7 @@ class AppConfig {
   static const _kTheme = 'theme_mode'; // system | light | dark
   static const _kHistory = 'history';
   static const _kLastUpdateCheck = 'last_update_check';
+  static const _kDevNoticeSeen = 'dev_notice_seen';
 
   static Future<AppConfig> load() async {
     final prefs = await SharedPreferences.getInstance();
@@ -39,4 +40,9 @@ class AppConfig {
 
   Future<void> markUpdateChecked() =>
       _prefs.setInt(_kLastUpdateCheck, DateTime.now().millisecondsSinceEpoch);
+
+  /// Whether the "still in development" notice has been acknowledged.
+  bool get devNoticeSeen => _prefs.getBool(_kDevNoticeSeen) ?? false;
+
+  Future<void> markDevNoticeSeen() => _prefs.setBool(_kDevNoticeSeen, true);
 }

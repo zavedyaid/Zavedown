@@ -2,6 +2,7 @@ import '../models/media.dart';
 import 'platform.dart';
 import 'providers/fxtwitter.dart';
 import 'providers/provider.dart';
+import 'providers/snaptik.dart';
 import 'providers/ssstik.dart';
 import 'providers/tikwm.dart';
 
@@ -12,8 +13,9 @@ class DownloadEngine {
   const DownloadEngine();
 
   static final List<DownloadProvider> _scrapers = [
-    SsstikProvider(),
     TikwmProvider(),
+    SnaptikProvider(),
+    SsstikProvider(),
     FxTwitterProvider(),
   ];
 

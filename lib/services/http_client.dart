@@ -63,6 +63,23 @@ Future<http.Response> postForm(
   }
 }
 
+/// POST with a raw string body (e.g. `{}` with a JSON content-type). The
+/// `http` package refuses a Map body under an `application/json` header.
+Future<http.Response> postRaw(
+  String url, {
+  String body = '',
+  Map<String, String>? headers,
+  Duration timeout = const Duration(seconds: 25),
+}) async {
+  try {
+    return await httpClient
+        .post(Uri.parse(url), headers: headers ?? browserHeaders(), body: body)
+        .timeout(timeout);
+  } on Exception catch (e) {
+    throw HttpError('Gagal konek: ${e.toString().split(':').last.trim()}');
+  }
+}
+
 Future<Map<String, dynamic>> getJson(
   String url, {
   Map<String, String>? headers,

@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 
 import '../models/media.dart';
@@ -20,8 +22,15 @@ class DownloadTask {
   String? error;
   bool cancelRequested = false;
 
+  /// When set to a future time, the task waits until then before running.
+  DateTime? scheduledAt;
+
   bool get isActive =>
       status == TaskStatus.queued || status == TaskStatus.downloading;
+  bool get isScheduled =>
+      status == TaskStatus.queued &&
+      scheduledAt != null &&
+      scheduledAt!.isAfter(DateTime.now());
   String get title => result.title;
 }
 
@@ -51,6 +60,17 @@ class DownloadManager extends ChangeNotifier {
     _tasks.insert(0, task);
     notifyListeners();
     _pump();
+    return task;
+  }
+
+  /// Queues a download that only starts at [at]. Works while the app is open.
+  DownloadTask schedule(MediaResult result, DownloadOption option, DateTime at) {
+    final task = DownloadTask(id: 'task-${_seq++}', result: result, option: option)
+      ..scheduledAt = at;
+    _tasks.insert(0, task);
+    notifyListeners();
+    final ms = at.difference(DateTime.now()).inMilliseconds;
+    Timer(Duration(milliseconds: ms < 0 ? 0 : ms), _pump);
     return task;
   }
 
@@ -109,10 +129,14 @@ class DownloadManager extends ChangeNotifier {
   }
 
   /// Tasks are stored newest-first, so the oldest queued sits at the end — the
-  /// batch order the user pasted is preserved.
+  /// batch order the user pasted is preserved. A task scheduled for later is
+  /// skipped until its time comes.
   DownloadTask? _oldestQueued() {
+    final now = DateTime.now();
     for (final t in _tasks.reversed) {
-      if (t.status == TaskStatus.queued) return t;
+      if (t.status != TaskStatus.queued) continue;
+      if (t.scheduledAt != null && t.scheduledAt!.isAfter(now)) continue;
+      return t;
     }
     return null;
   }

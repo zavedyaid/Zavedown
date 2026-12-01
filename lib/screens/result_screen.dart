@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:open_filex/open_filex.dart';
 import 'package:share_plus/share_plus.dart';
+import 'package:video_player/video_player.dart';
 
 import '../core/theme.dart';
 import '../core/ui.dart';
@@ -8,6 +10,8 @@ import '../models/media.dart';
 import '../services/config.dart';
 import '../services/download_manager.dart';
 import 'queue_screen.dart';
+
+enum _Priority { low, medium, high }
 
 class ResultScreen extends StatefulWidget {
   const ResultScreen({
@@ -26,12 +30,54 @@ class ResultScreen extends StatefulWidget {
 
 class _ResultScreenState extends State<ResultScreen> {
   final Map<int, DownloadTask> _tasks = {};
+  int _selected = 0;
+  _Priority _priority = _Priority.high;
+  DateTime? _scheduled;
 
-  void _download(DownloadOption option, int index) {
-    if (_tasks[index]?.isActive ?? false) return;
+  @override
+  void initState() {
+    super.initState();
+    _selected = _defaultIndex();
+  }
+
+  int _defaultIndex() {
+    final ds = widget.result.downloads;
+    for (var i = 0; i < ds.length; i++) {
+      if (ds[i].isVideo && !ds[i].watermark) return i;
+    }
+    return 0;
+  }
+
+  void _download() {
+    final option = widget.result.downloads[_selected];
+    if (_tasks[_selected]?.isActive ?? false) return;
     final task = widget.manager.enqueue(widget.result, option);
-    setState(() => _tasks[index] = task);
-    zavToast(context, 'Masuk antrian unduhan');
+    setState(() => _tasks[_selected] = task);
+    zavToast(context, 'Masuk antrian unduhan · prioritas ${_priority.name}');
+  }
+
+  Future<void> _pickSchedule() async {
+    final now = TimeOfDay.now();
+    final t = await showTimePicker(context: context, initialTime: now);
+    if (t == null) return;
+    final at = DateTime.now()
+        .copyWith(hour: t.hour, minute: t.minute, second: 0, millisecond: 0);
+    final when = at.isAfter(DateTime.now()) ? at : at.add(const Duration(days: 1));
+    setState(() => _scheduled = when);
+  }
+
+  void _schedule() {
+    final at = _scheduled;
+    if (at == null) {
+      _pickSchedule();
+      return;
+    }
+    final option = widget.result.downloads[_selected];
+    widget.manager.schedule(widget.result, option, at);
+    final hh = at.hour.toString().padLeft(2, '0');
+    final mm = at.minute.toString().padLeft(2, '0');
+    zavToast(context, 'Dijadwalkan jam $hh:$mm');
+    setState(() => _scheduled = null);
   }
 
   @override
@@ -55,56 +101,36 @@ class _ResultScreenState extends State<ResultScreen> {
                           builder: (_) => QueueScreen(manager: widget.manager)),
                     ),
                   ),
-                  IconSquare(
-                    icon: Icons.close,
-                    onTap: () => Navigator.of(context).pop(),
-                  ),
+                  IconSquare(icon: Icons.close, onTap: () => Navigator.of(context).pop()),
                 ],
               ),
               Expanded(
                 child: ListenableBuilder(
                   listenable: widget.manager,
                   builder: (context, _) => ListView(
-                    padding: const EdgeInsets.fromLTRB(16, 20, 16, 40),
+                    padding: const EdgeInsets.fromLTRB(16, 18, 16, 40),
                     children: [
                       _preview(dark),
-                      const SizedBox(height: 20),
-                      Text(
-                        result.title,
-                        style: const TextStyle(
-                            fontSize: 15, fontWeight: FontWeight.w700, height: 1.35),
-                      ),
-                      const SizedBox(height: 10),
-                      Wrap(
-                        spacing: 8,
-                        runSpacing: 8,
-                        children: [
-                          NeoTag(
-                            label: result.platform,
-                            icon: Icons.public,
-                            color: ZavColors.accent,
-                            textColor: Colors.white,
-                          ),
-                          if (result.author != null && result.author!.isNotEmpty)
-                            NeoTag(label: result.author!, icon: Icons.person),
-                          if (result.durationLabel.isNotEmpty)
-                            NeoTag(label: result.durationLabel, icon: Icons.timer),
-                          NeoTag(label: 'via ${result.provider}', icon: Icons.bolt),
-                        ],
-                      ),
+                      const SizedBox(height: 16),
+                      _authorCard(dark),
+                      if (result.stats != null && !result.stats!.isEmpty) ...[
+                        const SizedBox(height: 12),
+                        _statsRow(dark),
+                      ],
+                      const SizedBox(height: 16),
+                      _captionCard(dark),
+                      if (result.comments.isNotEmpty) ...[
+                        const SizedBox(height: 22),
+                        _comments(dark),
+                      ],
                       const SizedBox(height: 22),
-                      Text('PILIH KUALITAS',
-                          style: TextStyle(
-                              fontFamily: 'Anton',
-                              fontSize: 16,
-                              letterSpacing: 0.5,
-                              color: dark ? ZavColors.darkInk : ZavColors.ink)),
-                      const SizedBox(height: 12),
-                      for (var i = 0; i < result.downloads.length; i++)
-                        Padding(
-                          padding: const EdgeInsets.only(bottom: 12),
-                          child: _downloadRow(result.downloads[i], i),
-                        ),
+                      _formatSection(dark),
+                      const SizedBox(height: 20),
+                      _prioritySection(dark),
+                      const SizedBox(height: 20),
+                      _scheduleSection(dark),
+                      const SizedBox(height: 20),
+                      _actionRow(),
                     ],
                   ),
                 ),
@@ -116,136 +142,778 @@ class _ResultScreenState extends State<ResultScreen> {
     );
   }
 
+  // ---------------------------------------------------------------- preview
+
   Widget _preview(bool dark) {
-    final result = widget.result;
+    final r = widget.result;
+    Widget child;
+    if (r.slides.isNotEmpty) {
+      child = _SlideShow(images: r.slides);
+    } else if (r.previewVideo != null) {
+      child = _VideoPreview(url: r.previewVideo!.url, poster: r.thumbnail);
+    } else if (r.animatedThumbnail != null && r.animatedThumbnail!.isNotEmpty) {
+      child = Image.network(r.animatedThumbnail!,
+          fit: BoxFit.contain, errorBuilder: (_, e, s) => _placeholder(dark));
+    } else if (r.thumbnail != null && r.thumbnail!.isNotEmpty) {
+      child = Image.network(r.thumbnail!,
+          fit: BoxFit.cover, errorBuilder: (_, e, s) => _placeholder(dark));
+    } else {
+      child = _placeholder(dark);
+    }
+
     return NeoCard(
       padding: const EdgeInsets.all(0),
-      child: AspectRatio(
-        aspectRatio: 16 / 10,
-        child: result.thumbnail != null && result.thumbnail!.isNotEmpty
-            ? Image.network(
-                result.thumbnail!,
-                fit: BoxFit.cover,
-                errorBuilder: (_, e, s) => _previewPlaceholder(dark),
-              )
-            : _previewPlaceholder(dark),
+      child: ClipRect(
+        child: AspectRatio(aspectRatio: 16 / 11, child: child),
       ),
     );
   }
 
-  Widget _previewPlaceholder(bool dark) {
-    return Container(
-      color: dark ? ZavColors.darkMuted : ZavColors.muted,
-      child: const Center(
-        child: Icon(Icons.movie_creation_outlined, size: 40, color: ZavColors.accent),
-      ),
-    );
-  }
+  Widget _placeholder(bool dark) => Container(
+        color: dark ? ZavColors.darkMuted : ZavColors.muted,
+        child: const Center(
+          child: Icon(Icons.movie_creation_outlined, size: 40, color: ZavColors.accent),
+        ),
+      );
 
-  Widget _downloadRow(DownloadOption option, int index) {
-    final task = _tasks[index];
-    final active = task?.isActive ?? false;
-    final p = task?.progress;
-    final icon = option.isAudio
-        ? Icons.music_note
-        : option.isImage
-            ? Icons.image_outlined
-            : Icons.videocam_outlined;
+  // ---------------------------------------------------------------- author
 
+  Widget _authorCard(bool dark) {
+    final r = widget.result;
+    final line = dark ? ZavColors.darkInk : ZavColors.ink;
     return NeoCard(
       padding: const EdgeInsets.all(12),
       offset: ZavTheme.shadowBtn,
+      child: Row(
+        children: [
+          _Avatar(url: r.authorAvatar, size: 44, fallback: r.author),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  r.author ?? 'Tidak diketahui',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                      fontFamily: 'Anton', fontSize: 16, letterSpacing: 0.3, color: line),
+                ),
+                const SizedBox(height: 2),
+                Row(
+                  children: [
+                    if (r.authorHandle != null)
+                      Text(r.authorHandle!,
+                          style: const TextStyle(
+                              fontFamily: 'DMMono',
+                              fontSize: 11,
+                              color: ZavColors.accent,
+                              fontWeight: FontWeight.w500)),
+                    const SizedBox(width: 8),
+                    NeoTag(label: r.platform, icon: Icons.public),
+                    const SizedBox(width: 6),
+                    if (r.durationLabel.isNotEmpty)
+                      NeoTag(label: r.durationLabel, icon: Icons.timer),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  // ----------------------------------------------------------------- stats
+
+  Widget _statsRow(bool dark) {
+    final s = widget.result.stats!;
+    final items = <(IconData, String, int?)>[
+      (Icons.visibility_outlined, 'Views', s.views),
+      (Icons.favorite_border, 'Likes', s.likes),
+      (Icons.mode_comment_outlined, 'Comments', s.comments),
+      (Icons.share_outlined, 'Shares', s.shares),
+    ];
+    final line = dark ? ZavColors.darkInk : ZavColors.ink;
+    return NeoCard(
+      padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 6),
+      offset: ZavTheme.shadowBtn,
+      child: Row(
+        children: [
+          for (final (icon, label, value) in items)
+            Expanded(
+              child: Column(
+                children: [
+                  Icon(icon, size: 17, color: ZavColors.accent),
+                  const SizedBox(height: 5),
+                  Text(
+                    formatCount(value),
+                    style: TextStyle(
+                        fontFamily: 'Anton',
+                        fontSize: 15,
+                        letterSpacing: 0.3,
+                        color: line),
+                  ),
+                  const SizedBox(height: 1),
+                  Text(label.toUpperCase(),
+                      style: TextStyle(
+                          fontFamily: 'DMMono',
+                          fontSize: 8.5,
+                          letterSpacing: 0.4,
+                          color: dark ? const Color(0xFFB4B4B8) : ZavColors.mutedFg)),
+                ],
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
+  // --------------------------------------------------------------- caption
+
+  Widget _captionCard(bool dark) {
+    final line = dark ? ZavColors.darkInk : ZavColors.ink;
+    return NeoCard(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Row(
             children: [
-              Icon(icon, size: 18, color: ZavColors.accent),
-              const SizedBox(width: 10),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
+              Text('CAPTION',
+                  style: TextStyle(
+                      fontFamily: 'Anton',
+                      fontSize: 14,
+                      letterSpacing: 0.5,
+                      color: line)),
+              const Spacer(),
+              GestureDetector(
+                onTap: () {
+                  Clipboard.setData(ClipboardData(text: widget.result.title));
+                  zavToast(context, 'Caption disalin');
+                },
+                child: const Row(
                   children: [
-                    Text(option.label,
-                        style: const TextStyle(
+                    Icon(Icons.copy, size: 13, color: ZavColors.accent),
+                    SizedBox(width: 5),
+                    Text('SALIN CAPTION',
+                        style: TextStyle(
                             fontFamily: 'DMMono',
-                            fontSize: 12.5,
-                            fontWeight: FontWeight.w500)),
-                    if (option.watermark)
-                      const Text('ada watermark',
-                          style: TextStyle(
-                              fontFamily: 'DMMono', fontSize: 10, color: ZavColors.warn)),
+                            fontSize: 10.5,
+                            fontWeight: FontWeight.w500,
+                            color: ZavColors.accent)),
                   ],
                 ),
               ),
-              if (task?.status == TaskStatus.done && task?.path != null)
-                Row(
-                  children: [
-                    NeoButton(
-                      label: 'Buka',
-                      icon: Icons.open_in_new,
-                      small: true,
-                      onTap: () => OpenFilex.open(task!.path!),
-                    ),
-                    const SizedBox(width: 8),
-                    NeoButton(
-                      label: 'Bagikan',
-                      icon: Icons.share,
-                      small: true,
-                      onTap: () => Share.shareXFiles([XFile(task!.path!)]),
-                    ),
-                  ],
-                )
-              else if (task?.status == TaskStatus.error)
-                NeoButton(
-                  label: 'Ulangi',
-                  small: true,
-                  onTap: () => widget.manager.retry(task!.id),
-                )
-              else
-                NeoButton(
-                  label: active ? '…' : 'Unduh',
-                  icon: active ? null : Icons.download,
-                  filled: true,
-                  small: true,
-                  busy: active,
-                  onTap: active ? null : () => _download(option, index),
-                ),
             ],
           ),
-          if (active && p != null) ...[
+          const SizedBox(height: 10),
+          Text(
+            widget.result.title,
+            style: TextStyle(
+                fontFamily: 'DMMono',
+                fontSize: 11.5,
+                height: 1.6,
+                color: dark ? const Color(0xFFB4B4B8) : ZavColors.mutedFg),
+          ),
+          if (widget.result.musicTitle != null) ...[
             const SizedBox(height: 10),
-            LinearProgressIndicator(
-              value: p.fraction,
-              minHeight: 8,
-              backgroundColor: ZavColors.accent.withValues(alpha: 0.15),
-              valueColor: const AlwaysStoppedAnimation(ZavColors.accent),
-            ),
-            const SizedBox(height: 4),
-            Text('${p.receivedLabel} / ${p.totalLabel}',
-                style: const TextStyle(fontFamily: 'DMMono', fontSize: 10)),
-          ],
-          if (task?.status == TaskStatus.done && task?.path != null) ...[
-            const SizedBox(height: 8),
             Row(
               children: [
-                const Icon(Icons.check_circle, size: 14, color: ZavColors.ok),
+                const Icon(Icons.music_note, size: 13, color: ZavColors.accent),
                 const SizedBox(width: 6),
                 Expanded(
-                  child: Text('Tersimpan · ${task!.path!.split('/').last}',
+                  child: Text(widget.result.musicTitle!,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(fontFamily: 'DMMono', fontSize: 10.5)),
+                      style: TextStyle(
+                          fontFamily: 'DMMono',
+                          fontSize: 10.5,
+                          color: dark ? const Color(0xFFB4B4B8) : ZavColors.mutedFg)),
                 ),
               ],
             ),
           ],
-          if (task?.status == TaskStatus.error && task?.error != null) ...[
-            const SizedBox(height: 8),
-            Text(task!.error!,
-                style: const TextStyle(
-                    fontFamily: 'DMMono', fontSize: 10.5, color: ZavColors.warn, height: 1.4)),
+        ],
+      ),
+    );
+  }
+
+  // -------------------------------------------------------------- comments
+
+  Widget _comments(bool dark) {
+    final line = dark ? ZavColors.darkInk : ZavColors.ink;
+    final top = widget.result.comments.take(3).toList();
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          children: [
+            Text('3 KOMENTAR TERATAS',
+                style: TextStyle(
+                    fontFamily: 'Anton',
+                    fontSize: 15,
+                    letterSpacing: 0.5,
+                    color: line)),
+            const SizedBox(width: 8),
+            Text('(like terbanyak)',
+                style: TextStyle(
+                    fontFamily: 'DMMono',
+                    fontSize: 9.5,
+                    color: dark ? const Color(0xFFB4B4B8) : ZavColors.mutedFg)),
           ],
+        ),
+        const SizedBox(height: 12),
+        for (final c in top)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 10),
+            child: NeoCard(
+              padding: const EdgeInsets.all(12),
+              offset: ZavTheme.shadowBtn,
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  _Avatar(url: c.avatar, size: 34, fallback: c.author),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          children: [
+                            Flexible(
+                              child: Text(c.author,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                      fontFamily: 'DMMono',
+                                      fontSize: 11,
+                                      fontWeight: FontWeight.w500,
+                                      color: line)),
+                            ),
+                            if (c.handle != null) ...[
+                              const SizedBox(width: 6),
+                              Flexible(
+                                child: Text(c.handle!,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                        fontFamily: 'DMMono',
+                                        fontSize: 9.5,
+                                        color: dark
+                                            ? const Color(0xFFB4B4B8)
+                                            : ZavColors.mutedFg)),
+                              ),
+                            ],
+                          ],
+                        ),
+                        const SizedBox(height: 5),
+                        Text(c.text,
+                            style: TextStyle(
+                                fontFamily: 'DMMono',
+                                fontSize: 11,
+                                height: 1.5,
+                                color: dark ? const Color(0xFFE6E6E6) : ZavColors.ink)),
+                        const SizedBox(height: 6),
+                        Row(
+                          children: [
+                            const Icon(Icons.favorite, size: 11, color: ZavColors.accent),
+                            const SizedBox(width: 4),
+                            Text('${formatCount(c.likes)} suka',
+                                style: TextStyle(
+                                    fontFamily: 'DMMono',
+                                    fontSize: 9.5,
+                                    color: dark
+                                        ? const Color(0xFFB4B4B8)
+                                        : ZavColors.mutedFg)),
+                          ],
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+      ],
+    );
+  }
+
+  // ------------------------------------------------------- format & quality
+
+  Widget _formatSection(bool dark) {
+    final line = dark ? ZavColors.darkInk : ZavColors.ink;
+    final ds = widget.result.downloads;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text('SELECT DOWNLOAD FORMAT & QUALITY',
+            style: TextStyle(
+                fontFamily: 'Anton',
+                fontSize: 15,
+                letterSpacing: 0.4,
+                color: line)),
+        const SizedBox(height: 12),
+        for (var i = 0; i < ds.length; i++)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 10),
+            child: _formatCard(ds[i], i),
+          ),
+      ],
+    );
+  }
+
+  Widget _formatCard(DownloadOption o, int index) {
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    final line = dark ? ZavColors.darkInk : ZavColors.ink;
+    final selected = _selected == index;
+    final icon = o.isAudio
+        ? Icons.music_note
+        : o.isImage
+            ? Icons.image_outlined
+            : Icons.videocam_outlined;
+    final title = o.isAudio
+        ? 'Audio MP3'
+        : o.watermark
+            ? 'Video Standard'
+            : (o.quality == 'hd' ? 'Video HD' : 'Video ${o.quality?.toUpperCase() ?? ''}');
+    final sub = o.isAudio
+        ? 'High Quality Music'
+        : o.watermark
+            ? 'Watermarked Mode'
+            : 'No Watermark';
+
+    final task = _tasks[index];
+
+    return GestureDetector(
+      onTap: () => setState(() => _selected = index),
+      behavior: HitTestBehavior.opaque,
+      child: NeoCard(
+        padding: const EdgeInsets.all(12),
+        offset: ZavTheme.shadowBtn,
+        color: selected ? ZavColors.accent : null,
+        borderColor: line,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Icon(icon, size: 20, color: selected ? Colors.white : ZavColors.accent),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(title,
+                          style: TextStyle(
+                              fontFamily: 'Anton',
+                              fontSize: 15,
+                              letterSpacing: 0.3,
+                              color: selected ? Colors.white : line)),
+                      const SizedBox(height: 2),
+                      Text(sub,
+                          style: TextStyle(
+                              fontFamily: 'DMMono',
+                              fontSize: 10,
+                              color: selected
+                                  ? Colors.white.withValues(alpha: 0.9)
+                                  : (dark ? const Color(0xFFB4B4B8) : ZavColors.mutedFg))),
+                    ],
+                  ),
+                ),
+                if (o.size != null)
+                  Text(o.size!,
+                      style: TextStyle(
+                          fontFamily: 'DMMono',
+                          fontSize: 9.5,
+                          color: selected
+                              ? Colors.white.withValues(alpha: 0.9)
+                              : (dark ? const Color(0xFFB4B4B8) : ZavColors.mutedFg))),
+                const SizedBox(width: 8),
+                Container(
+                  width: 20,
+                  height: 20,
+                  decoration: BoxDecoration(
+                    color: selected ? Colors.white : Colors.transparent,
+                    border: Border.all(
+                        color: selected ? Colors.white : line, width: 2),
+                  ),
+                  child: selected
+                      ? const Icon(Icons.check, size: 14, color: ZavColors.accent)
+                      : null,
+                ),
+              ],
+            ),
+            if (task?.status == TaskStatus.downloading && task?.progress != null) ...[
+              const SizedBox(height: 10),
+              LinearProgressIndicator(
+                value: task!.progress!.fraction,
+                minHeight: 7,
+                backgroundColor: (selected ? Colors.white : ZavColors.accent)
+                    .withValues(alpha: 0.2),
+                valueColor: AlwaysStoppedAnimation(
+                    selected ? Colors.white : ZavColors.accent),
+              ),
+            ],
+            if (task?.status == TaskStatus.done && task?.path != null) ...[
+              const SizedBox(height: 10),
+              Row(
+                children: [
+                  NeoButton(
+                    label: 'Buka',
+                    icon: Icons.open_in_new,
+                    small: true,
+                    onTap: () => OpenFilex.open(task!.path!),
+                  ),
+                  const SizedBox(width: 8),
+                  NeoButton(
+                    label: 'Bagikan',
+                    icon: Icons.share,
+                    small: true,
+                    onTap: () => Share.shareXFiles([XFile(task!.path!)]),
+                  ),
+                ],
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+
+  // -------------------------------------------------------------- priority
+
+  Widget _prioritySection(bool dark) {
+    final line = dark ? ZavColors.darkInk : ZavColors.ink;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text('DOWNLOAD PRIORITY',
+            style: TextStyle(
+                fontFamily: 'Anton',
+                fontSize: 15,
+                letterSpacing: 0.4,
+                color: line)),
+        const SizedBox(height: 4),
+        Text(
+          'Atur alokasi bandwidth unduhan.',
+          style: TextStyle(
+              fontFamily: 'DMMono',
+              fontSize: 10,
+              color: dark ? const Color(0xFFB4B4B8) : ZavColors.mutedFg),
+        ),
+        const SizedBox(height: 10),
+        Row(
+          children: [
+            for (final p in _Priority.values) ...[
+              Expanded(child: _priorityChip(p)),
+              if (p != _Priority.high) const SizedBox(width: 8),
+            ],
+          ],
+        ),
+      ],
+    );
+  }
+
+  Widget _priorityChip(_Priority p) {
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    final line = dark ? ZavColors.darkInk : ZavColors.ink;
+    final selected = _priority == p;
+    final label = switch (p) {
+      _Priority.low => 'Low',
+      _Priority.medium => 'Medium',
+      _Priority.high => 'High',
+    };
+    return GestureDetector(
+      onTap: () => setState(() => _priority = p),
+      behavior: HitTestBehavior.opaque,
+      child: Container(
+        padding: const EdgeInsets.symmetric(vertical: 11),
+        alignment: Alignment.center,
+        decoration: BoxDecoration(
+          color: selected ? ZavColors.accent : Colors.transparent,
+          border: Border.all(color: line, width: 2),
+        ),
+        child: Text(label.toUpperCase(),
+            style: TextStyle(
+                fontFamily: 'DMMono',
+                fontSize: 11.5,
+                fontWeight: FontWeight.w500,
+                letterSpacing: 0.5,
+                color: selected ? Colors.white : line)),
+      ),
+    );
+  }
+
+  // -------------------------------------------------------------- schedule
+
+  Widget _scheduleSection(bool dark) {
+    final line = dark ? ZavColors.darkInk : ZavColors.ink;
+    final at = _scheduled;
+    final label = at == null
+        ? 'Belum dijadwalkan'
+        : 'Jam ${at.hour.toString().padLeft(2, '0')}:${at.minute.toString().padLeft(2, '0')}';
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text('SCHEDULE DOWNLOAD TIME',
+            style: TextStyle(
+                fontFamily: 'Anton',
+                fontSize: 15,
+                letterSpacing: 0.4,
+                color: line)),
+        const SizedBox(height: 10),
+        NeoCard(
+          padding: const EdgeInsets.all(12),
+          offset: ZavTheme.shadowBtn,
+          onTap: _pickSchedule,
+          child: Row(
+            children: [
+              const Icon(Icons.schedule, size: 18, color: ZavColors.accent),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Text(label,
+                    style: TextStyle(
+                        fontFamily: 'DMMono',
+                        fontSize: 11.5,
+                        color: dark ? const Color(0xFFB4B4B8) : ZavColors.mutedFg)),
+              ),
+              if (at != null)
+                GestureDetector(
+                  onTap: () => setState(() => _scheduled = null),
+                  child: const Icon(Icons.close, size: 16, color: ZavColors.accent),
+                )
+              else
+                Icon(Icons.chevron_right, size: 18, color: line),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _actionRow() {
+    return Row(
+      children: [
+        Expanded(
+          child: NeoButton(
+            label: 'Download',
+            icon: Icons.arrow_downward,
+            filled: true,
+            expand: true,
+            busy: _tasks[_selected]?.isActive ?? false,
+            onTap: (_tasks[_selected]?.isActive ?? false) ? null : _download,
+          ),
+        ),
+        const SizedBox(width: 10),
+        Expanded(
+          child: NeoButton(
+            label: 'Schedule',
+            icon: Icons.alarm,
+            expand: true,
+            onTap: _schedule,
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+// ---------------------------------------------------------------- avatars
+
+class _Avatar extends StatelessWidget {
+  const _Avatar({this.url, required this.size, this.fallback});
+  final String? url;
+  final double size;
+  final String? fallback;
+
+  @override
+  Widget build(BuildContext context) {
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    final line = dark ? ZavColors.darkInk : ZavColors.ink;
+    final initial = (fallback?.trim().isNotEmpty ?? false)
+        ? fallback!.trim().characters.first.toUpperCase()
+        : '?';
+    final placeholder = Container(
+      color: dark ? ZavColors.darkMuted : ZavColors.muted,
+      alignment: Alignment.center,
+      child: Text(initial,
+          style: TextStyle(fontFamily: 'Anton', fontSize: size * 0.42, color: line)),
+    );
+    return Container(
+      width: size,
+      height: size,
+      decoration: BoxDecoration(
+        border: Border.all(color: line, width: 2),
+        shape: BoxShape.circle,
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: url == null || url!.isEmpty
+          ? placeholder
+          : Image.network(url!, fit: BoxFit.cover,
+              errorBuilder: (_, e, s) => placeholder),
+    );
+  }
+}
+
+// ------------------------------------------------------------- slide show
+
+class _SlideShow extends StatefulWidget {
+  const _SlideShow({required this.images});
+  final List<String> images;
+
+  @override
+  State<_SlideShow> createState() => _SlideShowState();
+}
+
+class _SlideShowState extends State<_SlideShow> {
+  final _pc = PageController();
+  int _page = 0;
+
+  @override
+  void dispose() {
+    _pc.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Stack(
+      children: [
+        PageView.builder(
+          controller: _pc,
+          itemCount: widget.images.length,
+          onPageChanged: (i) => setState(() => _page = i),
+          itemBuilder: (_, i) => Image.network(
+            widget.images[i],
+            fit: BoxFit.contain,
+            errorBuilder: (_, e, s) => const Center(
+              child: Icon(Icons.broken_image_outlined, size: 32, color: ZavColors.accent),
+            ),
+          ),
+        ),
+        Positioned(
+          top: 8,
+          right: 8,
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+            color: ZavColors.ink,
+            child: Text('${_page + 1}/${widget.images.length}',
+                style: const TextStyle(
+                    fontFamily: 'DMMono',
+                    fontSize: 10,
+                    fontWeight: FontWeight.w500,
+                    color: Colors.white)),
+          ),
+        ),
+        Positioned(
+          bottom: 8,
+          left: 0,
+          right: 0,
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              for (var i = 0; i < widget.images.length; i++)
+                Container(
+                  width: i == _page ? 18 : 6,
+                  height: 6,
+                  margin: const EdgeInsets.symmetric(horizontal: 2),
+                  color: i == _page ? ZavColors.accent : ZavColors.mutedFg,
+                ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+// ----------------------------------------------------------- video preview
+
+class _VideoPreview extends StatefulWidget {
+  const _VideoPreview({required this.url, this.poster});
+  final String url;
+  final String? poster;
+
+  @override
+  State<_VideoPreview> createState() => _VideoPreviewState();
+}
+
+class _VideoPreviewState extends State<_VideoPreview> {
+  VideoPlayerController? _vc;
+  bool _ready = false;
+  bool _failed = false;
+
+  Future<void> _init() async {
+    try {
+      final vc = VideoPlayerController.networkUrl(Uri.parse(widget.url));
+      await vc.initialize();
+      vc.setLooping(true);
+      if (!mounted) {
+        vc.dispose();
+        return;
+      }
+      setState(() {
+        _vc = vc;
+        _ready = true;
+      });
+      await vc.play();
+    } catch (_) {
+      if (mounted) setState(() => _failed = true);
+    }
+  }
+
+  @override
+  void dispose() {
+    _vc?.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (_ready && _vc != null) {
+      return Stack(
+        alignment: Alignment.bottomCenter,
+        children: [
+          Center(
+            child: AspectRatio(
+              aspectRatio: _vc!.value.aspectRatio,
+              child: VideoPlayer(_vc!),
+            ),
+          ),
+          VideoProgressIndicator(_vc!, allowScrubbing: true, colors: const VideoProgressColors(
+            playedColor: ZavColors.accent,
+            bufferedColor: Colors.white24,
+            backgroundColor: Colors.white10,
+          )),
+        ],
+      );
+    }
+    return GestureDetector(
+      onTap: _failed ? null : _init,
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          if (widget.poster != null && widget.poster!.isNotEmpty)
+            Image.network(widget.poster!, fit: BoxFit.cover,
+                errorBuilder: (_, e, s) => Container(color: Colors.black12))
+          else
+            Container(color: Colors.black12),
+          Container(color: Colors.black.withValues(alpha: 0.28)),
+          Center(
+            child: _failed
+                ? const Text('Preview tidak tersedia',
+                    style: TextStyle(
+                        fontFamily: 'DMMono', fontSize: 11, color: Colors.white))
+                : Container(
+                    width: 60,
+                    height: 60,
+                    decoration: BoxDecoration(
+                      color: ZavColors.accent,
+                      border: Border.all(color: Colors.white, width: 2),
+                    ),
+                    child: const Icon(Icons.play_arrow, size: 34, color: Colors.white),
+                  ),
+          ),
         ],
       ),
     );

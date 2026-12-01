@@ -63,14 +63,32 @@ class FxTwitterProvider implements DownloadProvider {
     if (downloads.isEmpty) throw ResolveError('fxtwitter: tweet tanpa media');
 
     final author = tweet['author'] as Map<String, dynamic>?;
+    final stats = MediaStats(
+      views: (tweet['views'] as num?)?.toInt(),
+      likes: (tweet['likes'] as num?)?.toInt(),
+      comments: (tweet['replies'] as num?)?.toInt(),
+      shares: (tweet['retweets'] as num?)?.toInt(),
+    );
     return MediaResult(
       platform: 'twitter',
       title: (tweet['text'] as String?)?.trim().isNotEmpty == true
           ? tweet['text'] as String
           : 'Tweet',
       author: author?['name']?.toString() ?? author?['screen_name']?.toString(),
+      authorHandle:
+          author?['screen_name'] == null ? null : '@${author!['screen_name']}',
+      authorAvatar: author?['avatar_url']?.toString(),
       authorUrl: author?['url']?.toString(),
-      thumbnail: author?['avatar_url']?.toString(),
+      thumbnail: media['videos'] is List && (media['videos'] as List).isNotEmpty
+          ? ((media['videos'] as List).first as Map)['thumbnail_url']?.toString()
+          : author?['avatar_url']?.toString(),
+      slides: photos is List
+          ? photos
+              .map((p) => (p as Map)['url']?.toString() ?? '')
+              .where((u) => u.isNotEmpty)
+              .toList()
+          : const [],
+      stats: stats,
       sourceUrl: url,
       downloads: downloads,
       provider: name,

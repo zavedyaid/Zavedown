@@ -109,13 +109,20 @@ class QueueScreen extends StatelessWidget {
             ? Icons.image_outlined
             : Icons.videocam_outlined;
 
-    final (String label, Color color) = switch (task.status) {
-      TaskStatus.queued => ('MENUNGGU', ZavColors.mutedFg),
-      TaskStatus.downloading => ('MENGUNDUH', ZavColors.accent),
-      TaskStatus.done => ('SELESAI', ZavColors.ok),
-      TaskStatus.error => ('GAGAL', ZavColors.warn),
-      TaskStatus.canceled => ('DIBATALKAN', ZavColors.mutedFg),
-    };
+    final (String label, Color color) = task.isScheduled
+        ? (
+            'DIJADWALKAN '
+                '${task.scheduledAt!.hour.toString().padLeft(2, '0')}:'
+                '${task.scheduledAt!.minute.toString().padLeft(2, '0')}',
+            ZavColors.accent
+          )
+        : switch (task.status) {
+            TaskStatus.queued => ('MENUNGGU', ZavColors.mutedFg),
+            TaskStatus.downloading => ('MENGUNDUH', ZavColors.accent),
+            TaskStatus.done => ('SELESAI', ZavColors.ok),
+            TaskStatus.error => ('GAGAL', ZavColors.warn),
+            TaskStatus.canceled => ('DIBATALKAN', ZavColors.mutedFg),
+          };
 
     return NeoCard(
       padding: const EdgeInsets.all(12),

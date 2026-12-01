@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../core/anim.dart';
 import '../core/theme.dart';
 import '../core/ui.dart';
 import '../models/media.dart';
@@ -11,6 +12,8 @@ import '../services/history_store.dart';
 import '../services/platform.dart';
 import '../services/providers/provider.dart';
 import '../services/updater.dart';
+import '../widgets/howto.dart';
+import 'about_screen.dart';
 import 'gallery_screen.dart';
 import 'queue_screen.dart';
 import 'result_screen.dart';
@@ -45,22 +48,40 @@ class _HomeScreenState extends State<HomeScreen> {
   String _status = '';
   late List<String> _history;
 
-  static const _platforms = [
-    'TikTok',
-    'Twitter / X',
-    'Tanpa watermark',
-    'Scrape di HP',
-    'Tanpa server',
-    'Tanpa API key',
+  static const _platforms = <(IconData, String)>[
+    (Icons.music_note, 'TikTok'),
+    (Icons.camera_alt_outlined, 'Instagram'),
+    (Icons.facebook, 'Facebook'),
+    (Icons.close, 'Twitter/X'),
+    (Icons.play_circle_outline, 'YouTube'),
+    (Icons.add_to_drive, 'Google Drive'),
+    (Icons.brush_outlined, 'Pixiv'),
+    (Icons.live_tv_outlined, 'Bilibili'),
+    (Icons.push_pin_outlined, 'Pinterest'),
+    (Icons.cloud_outlined, 'Mega'),
+    (Icons.folder_shared_outlined, 'Sfile'),
+    (Icons.videocam_outlined, 'Snack'),
+    (Icons.movie_filter_outlined, 'CapCut'),
   ];
 
   @override
   void initState() {
     super.initState();
     _history = widget.config.history;
-    // Auto update check — throttled, silent unless a newer build exists.
-    WidgetsBinding.instance.addPostFrameCallback((_) {
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
       if (!mounted) return;
+      if (!widget.config.devNoticeSeen) {
+        if (!mounted) return;
+        await showDialog<void>(
+          context: context,
+          barrierDismissible: false,
+          builder: (_) => const _DevNotice(),
+        );
+        // Only mark it seen once the user actually dismissed it, so a dialog
+        // that fails to show is retried next launch instead of vanishing.
+        await widget.config.markDevNoticeSeen();
+        return;
+      }
       if (Updater.dueForAutoCheck(widget.config.lastUpdateCheck)) {
         checkAndPromptUpdate(context, widget.config);
       }
@@ -98,8 +119,6 @@ class _HomeScreenState extends State<HomeScreen> {
 
   Future<void> _submit([String? preset]) async {
     final raw = (preset ?? _controller.text).trim();
-    // A paste can hold one link or a whole batch — split on any whitespace and
-    // keep whatever looks like a URL.
     final links = raw.split(RegExp(r'\s+')).where(looksLikeUrl).toList();
     if (links.isEmpty) {
       zavToast(context, 'Tempel link yang valid dulu');
@@ -172,10 +191,7 @@ class _HomeScreenState extends State<HomeScreen> {
       _status = '';
       _history = widget.config.history;
     });
-    zavToast(
-      context,
-      '$ok link masuk antrian${failed > 0 ? ', $failed gagal' : ''}',
-    );
+    zavToast(context, '$ok link masuk antrian${failed > 0 ? ', $failed gagal' : ''}');
     _openQueue();
   }
 
@@ -212,55 +228,71 @@ class _HomeScreenState extends State<HomeScreen> {
   Widget build(BuildContext context) {
     final dark = Theme.of(context).brightness == Brightness.dark;
     return Scaffold(
-      body: DotBackground(
-        child: SafeArea(
-          child: Column(
-            children: [
-              ListenableBuilder(
-                listenable: widget.manager,
-                builder: (context, _) => NeoHeader(
-                  actions: [
-                    IconSquare(
-                      icon: Icons.download_for_offline_outlined,
-                      badge: widget.manager.activeCount,
-                      onTap: _openQueue,
+      body: Stack(
+        children: [
+          DotBackground(
+            child: SafeArea(
+              child: Column(
+                children: [
+                  ListenableBuilder(
+                    listenable: widget.manager,
+                    builder: (context, _) => NeoHeader(
+                      title: 'ZaveDown',
+                      actions: [
+                        IconSquare(
+                          icon: Icons.download_for_offline_outlined,
+                          badge: widget.manager.activeCount,
+                          onTap: _openQueue,
+                        ),
+                        IconSquare(icon: Icons.photo_library_outlined, onTap: _openGallery),
+                        IconSquare(
+                          icon: Icons.settings,
+                          onTap: () async {
+                            await Navigator.of(context).push(MaterialPageRoute(
+                              builder: (_) => SettingsScreen(
+                                config: widget.config,
+                                themeMode: widget.themeMode,
+                                onThemeMode: widget.onThemeMode,
+                              ),
+                            ));
+                            setState(() {});
+                          },
+                        ),
+                      ],
                     ),
-                    IconSquare(icon: Icons.photo_library_outlined, onTap: _openGallery),
-                    IconSquare(
-                      icon: Icons.settings,
-                      onTap: () async {
-                        await Navigator.of(context).push(MaterialPageRoute(
-                          builder: (_) => SettingsScreen(
-                            config: widget.config,
-                            themeMode: widget.themeMode,
-                            onThemeMode: widget.onThemeMode,
-                          ),
-                        ));
-                        setState(() {});
-                      },
+                  ),
+                  Expanded(
+                    child: ListView(
+                      padding: const EdgeInsets.fromLTRB(16, 18, 16, 40),
+                      children: [
+                        _hero(dark),
+                        const SizedBox(height: 14),
+                        _statusBar(dark),
+                        const SizedBox(height: 18),
+                        _inputCard(),
+                        const SizedBox(height: 16),
+                        _platformMarquee(),
+                        if (_history.isNotEmpty) ...[
+                          const SizedBox(height: 24),
+                          _historySection(dark),
+                        ],
+                        const SizedBox(height: 30),
+                        const HowToSection(),
+                        const SizedBox(height: 30),
+                        const FeatureGrid(),
+                        const SizedBox(height: 30),
+                        _aboutStrip(dark),
+                        const SizedBox(height: 22),
+                        _footer(dark),
+                      ],
                     ),
-                  ],
-                ),
+                  ),
+                ],
               ),
-              Expanded(
-                child: ListView(
-                  padding: const EdgeInsets.fromLTRB(16, 20, 16, 40),
-                  children: [
-                    _hero(dark),
-                    const SizedBox(height: 22),
-                    _inputCard(),
-                    const SizedBox(height: 18),
-                    _platformStrip(dark),
-                    if (_history.isNotEmpty) ...[
-                      const SizedBox(height: 26),
-                      _historySection(dark),
-                    ],
-                  ],
-                ),
-              ),
-            ],
+            ),
           ),
-        ),
+          if (_busy) LoadingOverlay(label: _status.isEmpty ? 'Memproses' : _status),
+        ],
       ),
     );
   }
@@ -269,29 +301,74 @@ class _HomeScreenState extends State<HomeScreen> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Text(
-          'SCRAPE LANGSUNG\nDI HP',
-          style: TextStyle(
-            fontFamily: 'Anton',
-            fontSize: 34,
-            height: 1.05,
-            letterSpacing: 0.5,
-            color: dark ? ZavColors.darkInk : ZavColors.ink,
+        EnterFade(
+          child: Text(
+            'SATU APP,\nSEMUA VIDEO',
+            style: TextStyle(
+              fontFamily: 'Anton',
+              fontSize: 38,
+              height: 1.02,
+              letterSpacing: 0.5,
+              color: dark ? ZavColors.darkInk : ZavColors.ink,
+            ),
           ),
         ),
-        const SizedBox(height: 8),
-        Text(
-          'Tempel satu link — atau banyak sekaligus, satu per baris. ZaveDown '
-          'ambil videonya lewat scraper yang jalan di HP (TikTok & Twitter/X), '
-          'tanpa server, tanpa API key.',
-          style: TextStyle(
-            fontFamily: 'DMMono',
-            fontSize: 12,
-            height: 1.5,
-            color: dark ? const Color(0xFFB4B4B8) : ZavColors.mutedFg,
+        const SizedBox(height: 10),
+        EnterFade(
+          delay: const Duration(milliseconds: 80),
+          child: Text(
+            'Tempel link dari TikTok, Instagram, X, YouTube, Pinterest, dan '
+            'banyak lagi. ZaveDown ambil videonya langsung di HP — tanpa '
+            'watermark, tanpa ribet, tanpa iklan.',
+            style: TextStyle(
+              fontFamily: 'DMMono',
+              fontSize: 11.5,
+              height: 1.6,
+              color: dark ? const Color(0xFFB4B4B8) : ZavColors.mutedFg,
+            ),
           ),
         ),
       ],
+    );
+  }
+
+  Widget _statusBar(bool dark) {
+    final line = dark ? ZavColors.darkInk : ZavColors.ink;
+    return EnterFade(
+      delay: const Duration(milliseconds: 140),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+        decoration: BoxDecoration(
+          color: dark ? ZavColors.darkCard : ZavColors.card,
+          border: Border.all(color: line, width: 2),
+        ),
+        child: Row(
+          children: [
+            const PulsingDot(),
+            const SizedBox(width: 8),
+            Text(
+              'SYSTEM STATUS: ACTIVE',
+              style: TextStyle(
+                fontFamily: 'DMMono',
+                fontSize: 10.5,
+                letterSpacing: 1,
+                fontWeight: FontWeight.w500,
+                color: dark ? ZavColors.darkInk : ZavColors.ink,
+              ),
+            ),
+            const Spacer(),
+            Text(
+              'HOME DOWNLOADER',
+              style: TextStyle(
+                fontFamily: 'DMMono',
+                fontSize: 9.5,
+                letterSpacing: 1,
+                color: dark ? const Color(0xFFB4B4B8) : ZavColors.mutedFg,
+              ),
+            ),
+          ],
+        ),
+      ),
     );
   }
 
@@ -307,7 +384,9 @@ class _HomeScreenState extends State<HomeScreen> {
             minLines: 1,
             keyboardType: TextInputType.multiline,
             style: const TextStyle(fontFamily: 'DMMono', fontSize: 13),
-            decoration: const InputDecoration(hintText: 'https://... (bisa banyak, 1 per baris)'),
+            decoration: const InputDecoration(
+              hintText: 'https://... (bisa banyak, 1 per baris)',
+            ),
           ),
           const SizedBox(height: 12),
           Row(
@@ -324,25 +403,38 @@ class _HomeScreenState extends State<HomeScreen> {
             ],
           ),
           if (_status.isNotEmpty) ...[
-            const SizedBox(height: 10),
-            Text(_status,
-                style: TextStyle(
-                    fontFamily: 'DMMono',
-                    fontSize: 11,
-                    color: Theme.of(context).brightness == Brightness.dark
-                        ? const Color(0xFFB4B4B8)
-                        : ZavColors.mutedFg)),
+            const SizedBox(height: 12),
+            ZavLoader(label: _status),
           ],
         ],
       ),
     );
   }
 
-  Widget _platformStrip(bool dark) {
-    return Wrap(
-      spacing: 8,
-      runSpacing: 8,
-      children: [for (final p in _platforms) NeoTag(label: p)],
+  Widget _platformMarquee() {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          'SEMUA PLATFORM, SATU APP',
+          style: TextStyle(
+            fontFamily: 'DMMono',
+            fontSize: 10,
+            letterSpacing: 1.6,
+            fontWeight: FontWeight.w500,
+            color: Theme.of(context).brightness == Brightness.dark
+                ? const Color(0xFFB4B4B8)
+                : ZavColors.mutedFg,
+          ),
+        ),
+        const SizedBox(height: 10),
+        Marquee(
+          children: [
+            for (final (icon, label) in _platforms)
+              NeoTag(label: label, icon: icon),
+          ],
+        ),
+      ],
     );
   }
 
@@ -364,7 +456,7 @@ class _HomeScreenState extends State<HomeScreen> {
                 await widget.config.clearHistory();
                 setState(() => _history = widget.config.history);
               },
-              child: Text('HAPUS',
+              child: const Text('HAPUS',
                   style: TextStyle(
                       fontFamily: 'DMMono',
                       fontSize: 11,
@@ -374,7 +466,7 @@ class _HomeScreenState extends State<HomeScreen> {
           ],
         ),
         const SizedBox(height: 12),
-        for (final url in _history.take(6))
+        for (final url in _history.take(4))
           Padding(
             padding: const EdgeInsets.only(bottom: 10),
             child: NeoCard(
@@ -401,6 +493,155 @@ class _HomeScreenState extends State<HomeScreen> {
             ),
           ),
       ],
+    );
+  }
+
+  Widget _aboutStrip(bool dark) {
+    final line = dark ? ZavColors.darkInk : ZavColors.ink;
+    return NeoCard(
+      onTap: () => Navigator.of(context).push(
+        MaterialPageRoute(builder: (_) => const AboutScreen()),
+      ),
+      child: Row(
+        children: [
+          Container(
+            width: 40,
+            height: 40,
+            decoration: BoxDecoration(
+              color: ZavColors.accent,
+              border: Border.all(color: line, width: 2),
+            ),
+            child: const Icon(Icons.info_outline, size: 20, color: Colors.white),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text('TENTANG APLIKASI',
+                    style: TextStyle(
+                        fontFamily: 'Anton',
+                        fontSize: 15,
+                        letterSpacing: 0.4,
+                        color: line)),
+                const SizedBox(height: 3),
+                Text('Tentang ZaveDown dan pembuatnya',
+                    style: TextStyle(
+                        fontFamily: 'DMMono',
+                        fontSize: 10.5,
+                        color: dark ? const Color(0xFFB4B4B8) : ZavColors.mutedFg)),
+              ],
+            ),
+          ),
+          Icon(Icons.chevron_right, color: line),
+        ],
+      ),
+    );
+  }
+
+  Widget _footer(bool dark) {
+    final sub = dark ? const Color(0xFFB4B4B8) : ZavColors.mutedFg;
+    return Center(
+      child: Column(
+        children: [
+          Container(width: 46, height: 3, color: ZavColors.accent),
+          const SizedBox(height: 12),
+          Text(
+            '© 2026 ZaveDown',
+            style: TextStyle(
+              fontFamily: 'Anton',
+              fontSize: 14,
+              letterSpacing: 0.5,
+              color: dark ? ZavColors.darkInk : ZavColors.ink,
+            ),
+          ),
+          const SizedBox(height: 4),
+          Text(
+            'Crafted by zavedya',
+            style: TextStyle(
+              fontFamily: 'DMMono',
+              fontSize: 10.5,
+              letterSpacing: 0.6,
+              color: sub,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// One-time notice that the build is still being worked on. Shown from
+/// [HomeScreen] so it has a Navigator to attach to.
+class _DevNotice extends StatelessWidget {
+  const _DevNotice();
+
+  @override
+  Widget build(BuildContext context) {
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    final line = dark ? ZavColors.darkInk : ZavColors.ink;
+    final sub = dark ? const Color(0xFFB4B4B8) : ZavColors.mutedFg;
+    return Dialog(
+      backgroundColor: Colors.transparent,
+      insetPadding: const EdgeInsets.all(22),
+      child: NeoCard(
+        padding: const EdgeInsets.all(18),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Container(
+                  width: 30,
+                  height: 30,
+                  decoration: BoxDecoration(
+                    color: ZavColors.accent,
+                    border: Border.all(color: line, width: 2),
+                  ),
+                  child: const Icon(Icons.construction, size: 17, color: Colors.white),
+                ),
+                const SizedBox(width: 10),
+                Text('MASIH PENGEMBANGAN',
+                    style: TextStyle(
+                        fontFamily: 'Anton',
+                        fontSize: 18,
+                        letterSpacing: 0.5,
+                        color: line)),
+              ],
+            ),
+            const SizedBox(height: 12),
+            Text(
+              'APK ini masih tahap pengembangan. Fitur, tampilan, dan daftar '
+              'platform yang didukung bisa berubah kapan aja. Kalau ada yang '
+              'error, wajar — lagi diperbaiki terus.',
+              style: TextStyle(
+                  fontFamily: 'DMMono', fontSize: 11.5, height: 1.6, color: sub),
+            ),
+            const SizedBox(height: 16),
+            Row(
+              children: [
+                const PulsingDot(size: 8),
+                const SizedBox(width: 8),
+                Text('System Status: Active',
+                    style: TextStyle(
+                        fontFamily: 'DMMono',
+                        fontSize: 10,
+                        letterSpacing: 0.5,
+                        color: sub)),
+              ],
+            ),
+            const SizedBox(height: 16),
+            NeoButton(
+              label: 'Mengerti',
+              icon: Icons.check,
+              filled: true,
+              expand: true,
+              onTap: () => Navigator.of(context).pop(),
+            ),
+          ],
+        ),
+      ),
     );
   }
 }
