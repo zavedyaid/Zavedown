@@ -1,7 +1,6 @@
 import 'dart:async';
 import 'dart:io';
 
-import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -10,6 +9,7 @@ import '../core/theme.dart';
 import '../core/ui.dart';
 import '../services/http_client.dart';
 import '../services/status_hd.dart';
+import '../services/video_picker.dart';
 
 /// Status HD — upload the video here, pick 1080p/720p 60fps, and the WhatsApp
 /// bot sends the finished file back to the chat.
@@ -49,26 +49,18 @@ class _StatusHdScreenState extends State<StatusHdScreen> {
   Future<void> _pick() async {
     setState(() => _error = null);
     try {
-      final result = await FilePicker.platform.pickFiles(
-        type: FileType.video,
-        allowMultiple: false,
-        withData: false,
-      );
-      final files = result?.files ?? const [];
-      final picked = files.isEmpty ? null : files.first;
-      final path = picked?.path;
-      if (path == null) return;
-      final file = File(path);
-      final size = await file.length();
-      if (size > _maxBytes) {
+      final picked = await const VideoPicker().pick();
+      if (picked == null) return;
+      final file = File(picked.path);
+      if (picked.size > _maxBytes) {
         setState(() => _error =
-            'Video ${_fmt(size)} — maksimal ${_fmt(_maxBytes)}. Potong dulu.');
+            'Video ${_fmt(picked.size)} — maksimal ${_fmt(_maxBytes)}. Potong dulu.');
         return;
       }
       setState(() {
         _file = file;
-        _fileName = picked!.name;
-        _fileSize = size;
+        _fileName = picked.name;
+        _fileSize = picked.size;
         _session = null;
         _job = null;
       });

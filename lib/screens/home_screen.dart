@@ -103,7 +103,19 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.resumed) _checkClipboard();
+    if (state != AppLifecycleState.resumed) return;
+    _checkClipboard();
+    _checkUpdateOnResume();
+  }
+
+  /// A release published while the app sat in the background has to pop up the
+  /// next time the app comes back — a cold start already checks on launch, a
+  /// resume used to only re-read the clipboard.
+  Future<void> _checkUpdateOnResume() async {
+    if (!mounted || updateGate.value != null) return;
+    final ago = DateTime.now().millisecondsSinceEpoch - widget.config.lastUpdateCheck;
+    if (ago >= 0 && ago < Updater.autoCheckInterval.inMilliseconds) return;
+    await checkAndPromptUpdate(context, widget.config);
   }
 
   /// Surfaces a link from the clipboard as a one-tap chip. Copying a link and

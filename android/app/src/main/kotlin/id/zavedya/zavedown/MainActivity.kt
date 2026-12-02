@@ -1,10 +1,15 @@
 package id.zavedya.zavedown
 
+import android.app.Activity
+import android.content.Intent
+import android.net.Uri
 import android.os.Handler
 import android.os.Looper
+import android.provider.OpenableColumns
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
+import java.io.File
 import java.util.concurrent.Executors
 
 /**
@@ -16,6 +21,7 @@ class MainActivity : FlutterActivity() {
 
     private val worker = Executors.newSingleThreadExecutor()
     private val main = Handler(Looper.getMainLooper())
+    private var pendingPick: MethodChannel.Result? = null
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
@@ -44,15 +50,84 @@ class MainActivity : FlutterActivity() {
                     }
                 }
             }
+
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, PICK_CHANNEL)
+            .setMethodCallHandler { call, result ->
+                if (call.method == "pickVideo") {
+                    pickVideo(result)
+                } else {
+                    result.notImplemented()
+                }
+            }
     }
 
     override fun onDestroy() {
         worker.shutdownNow()
+        pendingPick?.let { it.error("destroyed", "Activity ditutup", null) }
+        pendingPick = null
         super.onDestroy()
+    }
+
+    /**
+     * Opens the system picker (no permission needed) and copies the chosen
+     * video into the cache dir so Dart can stream it as a real file.
+     */
+    private fun pickVideo(result: MethodChannel.Result) {
+        if (pendingPick != null) {
+            result.error("busy", "Masih memilih video", null)
+            return
+        }
+        pendingPick = result
+        val intent = Intent(Intent.ACTION_GET_CONTENT).apply {
+            type = "video/*"
+            addCategory(Intent.CATEGORY_OPENABLE)
+        }
+        startActivityForResult(Intent.createChooser(intent, "Pilih video"), REQ_PICK)
+    }
+
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode != REQ_PICK) return
+        val result = pendingPick ?: return
+        pendingPick = null
+        val uri = data?.data
+        if (resultCode != Activity.RESULT_OK || uri == null) {
+            result.success(null)
+            return
+        }
+        try {
+            val name = displayName(uri) ?: "video.mp4"
+            val target = File(cacheDir, "picked-${System.currentTimeMillis()}-$name")
+            val input = contentResolver.openInputStream(uri)
+                ?: throw IllegalStateException("Tidak bisa membaca file")
+            input.use { source -> target.outputStream().use { source.copyTo(it) } }
+            result.success(
+                mapOf(
+                    "path" to target.absolutePath,
+                    "name" to name,
+                    "size" to target.length(),
+                ),
+            )
+        } catch (t: Throwable) {
+            result.error("pick-failed", t.message ?: t.toString(), null)
+        }
+    }
+
+    private fun displayName(uri: Uri): String? {
+        return try {
+            contentResolver.query(uri, null, null, null, null)?.use { cursor ->
+                val index = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                if (index >= 0 && cursor.moveToFirst()) cursor.getString(index) else null
+            }
+        } catch (_: Throwable) {
+            null
+        }
     }
 
     companion object {
         private const val CHANNEL = "id.zavedya.zavedown/slideshow"
+        private const val PICK_CHANNEL = "id.zavedya.zavedown/picker"
+        private const val REQ_PICK = 4711
     }
 }
 

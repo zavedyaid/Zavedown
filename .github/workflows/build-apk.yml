@@ -104,6 +104,12 @@ jobs:
           SHA32="$(sha256sum dist/zavedown-armeabi-v7a.apk | cut -d' ' -f1)"
           SHAX="$(sha256sum dist/zavedown-x86_64.apk | cut -d' ' -f1)"
 
+          # Sizes ride along so the in-app update popup can say "±19,9 MB"
+          # instead of a vague "lebih kecil dari APK penuh".
+          SZ64="$(stat -c%s dist/zavedown-arm64-v8a.apk)"
+          SZ32="$(stat -c%s dist/zavedown-armeabi-v7a.apk)"
+          SZX="$(stat -c%s dist/zavedown-x86_64.apk)"
+
           # --split-per-abi stamps each APK with base + abiOffset, so the real
           # versionCode must be read back from the APK, not assumed. The app
           # compares its installed code against the one for its own ABI.
@@ -114,16 +120,29 @@ jobs:
           VCX="$(vc dist/zavedown-x86_64.apk)"
           echo "versionCodes: arm64=$VC64 arm32=$VC32 x86_64=$VCX"
 
+          # What changed in this release, straight from the commit subjects.
+          # The app's update popup lists these next to the download size, so a
+          # small "API + tampilan" patch does not look like a mystery 20 MB.
+          PREV="$(git describe --tags --abbrev=0 'HEAD^' 2>/dev/null || true)"
+          if [ -n "$PREV" ]; then RANGE="$PREV..HEAD"; else RANGE="HEAD~8..HEAD"; fi
+          NOTES="$(git log --pretty=format:'%s' "$RANGE" 2>/dev/null \
+            | grep -v '^$' | head -8 \
+            | python3 -c 'import json,sys; print(json.dumps([l.strip() for l in sys.stdin if l.strip()]))')"
+          [ -z "$NOTES" ] && NOTES="[]"
+          echo "notes: $NOTES"
+
           cat > dist/latest.json <<EOF
           {
             "versionCode": ${{ steps.ver.outputs.code }},
             "versionName": "${{ steps.ver.outputs.name }}",
             "apkUrl": "$BASE/zavedown.apk",
             "sha256": "$SHA64",
+            "size": $SZ64,
+            "notes": $NOTES,
             "abis": {
-              "arm64-v8a": { "url": "$BASE/zavedown-arm64-v8a.apk", "sha256": "$SHA64", "versionCode": $VC64 },
-              "armeabi-v7a": { "url": "$BASE/zavedown-armeabi-v7a.apk", "sha256": "$SHA32", "versionCode": $VC32 },
-              "x86_64": { "url": "$BASE/zavedown-x86_64.apk", "sha256": "$SHAX", "versionCode": $VCX }
+              "arm64-v8a": { "url": "$BASE/zavedown-arm64-v8a.apk", "sha256": "$SHA64", "versionCode": $VC64, "size": $SZ64 },
+              "armeabi-v7a": { "url": "$BASE/zavedown-armeabi-v7a.apk", "sha256": "$SHA32", "versionCode": $VC32, "size": $SZ32 },
+              "x86_64": { "url": "$BASE/zavedown-x86_64.apk", "sha256": "$SHAX", "versionCode": $VCX, "size": $SZX }
             }
           }
           EOF

@@ -1,0 +1,37 @@
+import 'package:flutter/services.dart';
+
+/// One picked video: a real file in the app cache, ready to be streamed to the
+/// render service.
+class PickedVideo {
+  const PickedVideo({required this.path, required this.name, required this.size});
+
+  final String path;
+  final String name;
+  final int size;
+}
+
+/// Native video picker (ACTION_GET_CONTENT via a method channel).
+///
+/// `file_picker` could not be used: its Android plugin still compiles against
+/// API 34 while flutter_plugin_android_lifecycle requires 36, so a Gradle 9 /
+/// AGP 9 build refuses it. This channel needs no dependency and no permission:
+/// the system picker hands back a content:// URI which MainActivity copies into
+/// the app cache, so the upload can stream a normal file path.
+class VideoPicker {
+  const VideoPicker();
+
+  static const _channel = MethodChannel('id.zavedya.zavedown/picker');
+
+  /// Returns null when the user backs out of the picker.
+  Future<PickedVideo?> pick() async {
+    final result = await _channel.invokeMapMethod<String, dynamic>('pickVideo');
+    if (result == null) return null;
+    final path = result['path']?.toString();
+    if (path == null || path.isEmpty) return null;
+    return PickedVideo(
+      path: path,
+      name: result['name']?.toString() ?? 'video.mp4',
+      size: (result['size'] as num?)?.toInt() ?? 0,
+    );
+  }
+}

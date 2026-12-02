@@ -32,16 +32,32 @@ final ValueNotifier<UpdateInfo?> updateGate = ValueNotifier<UpdateInfo?>(null);
 /// versionCode is NOT the manifest's. Comparing the wrong one makes the app
 /// believe it is newer than the release and silently never update.
 class AbiAsset {
-  const AbiAsset({required this.url, required this.sha256, this.versionCode = 0});
+  const AbiAsset({
+    required this.url,
+    required this.sha256,
+    this.versionCode = 0,
+    this.bytes = 0,
+  });
   final String url;
   final String sha256;
   final int versionCode;
+
+  /// Size of the APK on the server, when the manifest knows it. Only used to
+  /// show the user how big the update really is ("±1,2 MB").
+  final int bytes;
 
   factory AbiAsset.fromJson(Map<String, dynamic> json) => AbiAsset(
         url: json['url']?.toString() ?? '',
         sha256: json['sha256']?.toString() ?? '',
         versionCode: (json['versionCode'] as num?)?.toInt() ?? 0,
+        bytes: _bytesOf(json),
       );
+}
+
+int _bytesOf(Map json) {
+  final raw = json['size'] ?? json['bytes'] ?? json['fileSize'];
+  if (raw is num) return raw.toInt();
+  return int.tryParse(raw?.toString() ?? '') ?? 0;
 }
 
 /// Metadata published next to every release APK as `latest.json`.
@@ -52,6 +68,7 @@ class UpdateInfo {
     required this.apkUrl,
     required this.sha256,
     this.abis = const {},
+    this.bytes = 0,
   });
 
   final int versionCode;
@@ -60,6 +77,9 @@ class UpdateInfo {
   /// Universal/full APK — the fallback for clients that predate `abis`.
   final String apkUrl;
   final String sha256;
+
+  /// Size of the universal APK (0 when the manifest does not say).
+  final int bytes;
 
   /// abi name -> asset, e.g. `{'arm64-v8a': AbiAsset(...)}`.
   final Map<String, AbiAsset> abis;
@@ -85,6 +105,7 @@ class UpdateInfo {
       apkUrl: json['apkUrl']?.toString() ?? '',
       sha256: json['sha256']?.toString() ?? '',
       abis: abis,
+      bytes: _bytesOf(json),
     );
   }
 
@@ -96,6 +117,16 @@ class UpdateInfo {
   String get downloadUrl => forThisDevice?.url.isNotEmpty == true
       ? forThisDevice!.url
       : apkUrl;
+
+  /// Size of the file [downloadUrl] points at, 0 when unknown.
+  int get downloadBytes {
+    final split = forThisDevice?.bytes ?? 0;
+    return split > 0 ? split : bytes;
+  }
+
+  /// `1,2 MB` — the number shown in the popup so a tiny UI-only patch is
+  /// obviously a tiny download. Empty when the manifest has no size.
+  String get downloadSizeLabel => Updater.formatBytes(downloadBytes);
 
   String get downloadSha =>
       forThisDevice?.sha256.isNotEmpty == true ? forThisDevice!.sha256 : sha256;
@@ -118,6 +149,22 @@ class Updater {
       return _kBaseOverride.replaceAll(RegExp(r'/+$'), '');
     }
     return 'https://github.com/$_kRepo/releases/latest/download';
+  }
+
+  /// Minimum gap between automatic checks (launch / back-to-foreground). A
+  /// release published while the app sits in the background shows up the next
+  /// time it is opened, without hammering GitHub on every resume.
+  static const Duration autoCheckInterval = Duration(minutes: 10);
+
+  /// `1,2 MB` / `840 KB`. Empty for an unknown (0) size, so callers can omit it.
+  static String formatBytes(int bytes) {
+    if (bytes <= 0) return '';
+    const kb = 1024;
+    if (bytes < kb) return '$bytes B';
+    if (bytes < kb * kb) return '${(bytes / kb).round()} KB';
+    final mb = bytes / (kb * kb);
+    final text = mb >= 100 ? mb.toStringAsFixed(0) : mb.toStringAsFixed(1);
+    return '${text.replaceAll('.', ',')} MB';
   }
 
   /// Test hook: force the ABI used for manifest lookups.
@@ -305,13 +352,29 @@ class Updater {
       return null;
     }
 
+    int sizeFor(String needle) {
+      for (final a in assets) {
+        if (a is! Map) continue;
+        if ((a['name'] ?? '').toString().contains(needle)) {
+          return (a['size'] as num?)?.toInt() ?? 0;
+        }
+      }
+      return 0;
+    }
+
     final universal = urlFor('zavedown.apk') ?? urlFor('arm64-v8a');
     if (universal == null) return null;
 
     final abis = <String, AbiAsset>{};
     for (final abi in const ['arm64-v8a', 'armeabi-v7a', 'x86_64']) {
       final url = urlFor('zavedown-$abi.apk');
-      if (url != null) abis[abi] = AbiAsset(url: url, sha256: '');
+      if (url != null) {
+        abis[abi] = AbiAsset(
+          url: url,
+          sha256: '',
+          bytes: sizeFor('zavedown-$abi.apk'),
+        );
+      }
     }
 
     return UpdateInfo(
@@ -320,6 +383,7 @@ class Updater {
       apkUrl: universal,
       sha256: '',
       abis: abis,
+      bytes: sizeFor('zavedown.apk'),
     );
   }
 

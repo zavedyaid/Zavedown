@@ -67,6 +67,32 @@ class _UpdateDialogState extends State<_UpdateDialog> {
   double _progress = 0;
   String? _error;
 
+  /// `1,2 MB` or empty when the manifest carries no size.
+  String get _size => widget.info.downloadSizeLabel;
+
+  /// A UI-only patch is a couple of MB; say so out loud so nobody assumes the
+  /// popup means another 50 MB download.
+  bool get _small {
+    final b = widget.info.downloadBytes;
+    return b > 0 && b <= 12 * 1024 * 1024;
+  }
+
+  String get _body {
+    final v = widget.info.versionName;
+    final size = _size;
+    if (size.isEmpty) {
+      return 'Versi baru v$v sudah rilis. Unduh dan pasang langsung di app ini — '
+          'yang ke-download cuma versi buat HP kamu.';
+    }
+    if (_small) {
+      return 'Versi baru v$v sudah rilis dan ini update kecil — unduhannya cuma '
+          '±$size, langsung di app ini tanpa buka browser. Selesai dalam '
+          'hitungan detik, habis itu Android minta konfirmasi pasang.';
+    }
+    return 'Versi baru v$v sudah rilis. Unduh ±$size langsung di app ini — cuma '
+        'versi buat HP kamu, bukan APK penuh.';
+  }
+
   Future<void> _start() async {
     setState(() {
       _busy = true;
@@ -115,9 +141,7 @@ class _UpdateDialogState extends State<_UpdateDialog> {
                     color: line)),
             const SizedBox(height: 10),
             Text(
-              'Versi baru v${widget.info.versionName} sudah rilis. Unduh dan '
-              'pasang langsung dari sini — yang ke-download cuma versi buat HP '
-              'kamu, jadi jauh lebih kecil dari APK penuh.',
+              _body,
               style: TextStyle(fontFamily: 'DMMono', fontSize: 12, height: 1.5, color: sub),
             ),
             const SizedBox(height: 10),
@@ -129,7 +153,12 @@ class _UpdateDialogState extends State<_UpdateDialog> {
                   label: Updater.deviceAbi.isEmpty ? 'universal' : Updater.deviceAbi,
                   icon: Icons.memory,
                 ),
-                const NeoTag(label: 'download lebih kecil', icon: Icons.speed),
+                if (_size.isNotEmpty)
+                  NeoTag(label: '±$_size', icon: Icons.download),
+                NeoTag(
+                  label: _small ? 'update kecil' : 'unduh di app',
+                  icon: Icons.speed,
+                ),
               ],
             ),
             if (_busy) ...[
@@ -167,7 +196,9 @@ class _UpdateDialogState extends State<_UpdateDialog> {
                 ),
                 const Spacer(),
                 NeoButton(
-                  label: _error == null ? 'Unduh & Pasang' : 'Coba lagi',
+                  label: _error == null
+                      ? (_size.isEmpty ? 'Unduh & Pasang' : 'Unduh ±$_size')
+                      : 'Coba lagi',
                   icon: Icons.system_update_alt,
                   filled: true,
                   small: true,
