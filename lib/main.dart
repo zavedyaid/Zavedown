@@ -38,7 +38,7 @@ class _ZaveDownAppState extends State<ZaveDownApp> {
   @override
   void initState() {
     super.initState();
-    _engine = const DownloadEngine();
+    _engine = DownloadEngine(teraboxCookie: widget.config.teraboxCookie);
     _mode = _parseMode(widget.config.themeMode);
   }
 

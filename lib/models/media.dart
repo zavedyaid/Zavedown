@@ -7,6 +7,7 @@ class DownloadOption {
     this.format,
     this.watermark = false,
     this.size,
+    this.headers,
   });
 
   final String label; // "HD · no watermark"
@@ -15,6 +16,10 @@ class DownloadOption {
   final String? format; // MP4 / MP3 / JPG
   final bool watermark;
   final String? size;
+
+  /// Extra request headers the CDN insists on (TeraBox wants a Referer + the
+  /// account cookie, some Instagram/Facebook CDNs want a Referer).
+  final Map<String, String>? headers;
 
   String get ext {
     if (format != null && format!.isNotEmpty) return format!.toLowerCase();
@@ -114,6 +119,43 @@ class MediaResult {
   final String provider;
 
   bool get isSlideshow => slides.isNotEmpty;
+
+  /// Used by the enricher, which fills in the avatar / comment list a provider
+  /// could not supply, without touching the download links.
+  MediaResult copyWith({
+    String? author,
+    String? authorHandle,
+    String? authorAvatar,
+    String? authorUrl,
+    String? thumbnail,
+    String? animatedThumbnail,
+    List<String>? slides,
+    String? musicTitle,
+    String? musicUrl,
+    MediaStats? stats,
+    List<MediaComment>? comments,
+    int? duration,
+    List<DownloadOption>? downloads,
+  }) =>
+      MediaResult(
+        platform: platform,
+        title: title,
+        downloads: downloads ?? this.downloads,
+        author: author ?? this.author,
+        authorHandle: authorHandle ?? this.authorHandle,
+        authorAvatar: authorAvatar ?? this.authorAvatar,
+        authorUrl: authorUrl ?? this.authorUrl,
+        thumbnail: thumbnail ?? this.thumbnail,
+        animatedThumbnail: animatedThumbnail ?? this.animatedThumbnail,
+        slides: slides ?? this.slides,
+        musicTitle: musicTitle ?? this.musicTitle,
+        musicUrl: musicUrl ?? this.musicUrl,
+        stats: stats ?? this.stats,
+        comments: comments ?? this.comments,
+        duration: duration ?? this.duration,
+        sourceUrl: sourceUrl,
+        provider: provider,
+      );
 
   /// The stream used for the inline video preview, if any.
   DownloadOption? get previewVideo {

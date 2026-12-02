@@ -180,12 +180,17 @@ const _features = <_Feature>[
   _Feature(
     Icons.all_inclusive,
     'All-in-one',
-    'TikTok, IG, X, YouTube, Pinterest, dan banyak lagi di satu aplikasi.',
+    'TikTok, IG, X, YouTube, Facebook, Pinterest, TeraBox di satu aplikasi.',
   ),
   _Feature(
-    Icons.cloud_done_outlined,
-    'Satu API, semua video',
-    'Resolusi link lewat satu API — TikTok, IG, X, YouTube, dan ~1.800 situs lain.',
+    Icons.search,
+    'Cari di dalam app',
+    'Cari video, foto, atau audio tanpa keluar app — hasilnya langsung bisa diunduh.',
+  ),
+  _Feature(
+    Icons.collections_outlined,
+    'Foto jadi video',
+    'Postingan slide bisa disimpan sebagai ZIP atau dirender jadi video MP4.',
   ),
   _Feature(
     Icons.bolt,

@@ -17,7 +17,9 @@ import 'about_screen.dart';
 import 'gallery_screen.dart';
 import 'queue_screen.dart';
 import 'result_screen.dart';
+import 'search_screen.dart';
 import 'settings_screen.dart';
+import 'status_hd_screen.dart';
 import 'update_screen.dart';
 
 class HomeScreen extends StatefulWidget {
@@ -52,6 +54,9 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   String? _clipUrl;
 
   /// (icon, label, live) — `live` means the engine handles it (via the API).
+  /// (icon, label, live) — `live` means a provider in the engine chain can
+  /// actually resolve it. A platform only claims support when it truly does:
+  /// the old list advertised CapCut/Spotify/VK/Streamable, which always failed.
   static const _platforms = <(IconData, String, bool)>[
     (Icons.music_note, 'TikTok', true),
     (Icons.play_circle_outline, 'YouTube', true),
@@ -59,15 +64,12 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     (Icons.close, 'Twitter/X', true),
     (Icons.camera_alt_outlined, 'Instagram', true),
     (Icons.push_pin_outlined, 'Pinterest', true),
-    (Icons.graphic_eq, 'SoundCloud', true),
-    (Icons.movie_filter_outlined, 'CapCut', true),
-    (Icons.library_music_outlined, 'Spotify', true),
-    (Icons.ondemand_video_outlined, 'Dailymotion', true),
-    (Icons.language, 'VK', true),
-    (Icons.videocam_outlined, 'Streamable', true),
+    (Icons.cloud_queue, 'TeraBox', true),
+    (Icons.link, 'Link langsung', true),
+    (Icons.graphic_eq, 'SoundCloud', false),
+    (Icons.library_music_outlined, 'Spotify', false),
+    (Icons.ondemand_video_outlined, 'Dailymotion', false),
     (Icons.add_to_drive, 'Google Drive', false),
-    (Icons.brush_outlined, 'Pixiv', false),
-    (Icons.live_tv_outlined, 'Bilibili', false),
     (Icons.cloud_outlined, 'Mega', false),
   ];
 
@@ -152,6 +154,18 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     Navigator.of(context).push(
       zavRoute(GalleryScreen(history: widget.history)),
     );
+  }
+
+  void _openSearch() {
+    Navigator.of(context).push(zavRoute(SearchScreen(
+      config: widget.config,
+      engine: widget.engine,
+      manager: widget.manager,
+    )));
+  }
+
+  void _openStatusHd() {
+    Navigator.of(context).push(zavRoute(const StatusHdScreen()));
   }
 
   void _openAbout() {
@@ -278,6 +292,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                     builder: (context, _) => NeoHeader(
                       title: 'ZaveDown',
                       actions: [
+                        IconSquare(icon: Icons.search, onTap: _openSearch),
                         IconSquare(
                           icon: Icons.download_for_offline_outlined,
                           badge: widget.manager.activeCount,
@@ -317,6 +332,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                         _inputCard(),
                         const SizedBox(height: 16),
                         _platformMarquee(),
+                        const SizedBox(height: 18),
+                        _statusHdCard(dark),
                         if (_history.isNotEmpty) ...[
                           const SizedBox(height: 24),
                           _historySection(dark),
@@ -337,6 +354,57 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
             ),
           ),
           if (_busy) LoadingOverlay(label: _status.isEmpty ? 'Memproses' : _status),
+        ],
+      ),
+    );
+  }
+
+  /// Entry point for the WhatsApp Status HD render (panel + bot round trip).
+  Widget _statusHdCard(bool dark) {
+    final line = dark ? ZavColors.darkInk : ZavColors.ink;
+    return NeoCard(
+      padding: const EdgeInsets.all(12),
+      offset: ZavTheme.shadowBtn,
+      onTap: _openStatusHd,
+      child: Row(
+        children: [
+          Container(
+            width: 44,
+            height: 44,
+            alignment: Alignment.center,
+            color: ZavColors.accent,
+            child: const Text('HD',
+                style: TextStyle(
+                    fontFamily: 'Anton',
+                    fontSize: 16,
+                    color: Colors.white)),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text('STATUS HD 1080p 60fps',
+                    style: TextStyle(
+                        fontFamily: 'Anton',
+                        fontSize: 15,
+                        letterSpacing: 0.4,
+                        color: line)),
+                const SizedBox(height: 2),
+                Text('Kirim video ke bot, pilih kualitas di web, hasilnya balik '
+                    'lagi + tips biar tidak kekompres.',
+                    style: TextStyle(
+                        fontFamily: 'DMMono',
+                        fontSize: 9.5,
+                        height: 1.5,
+                        color: dark
+                            ? const Color(0xFFB4B4B8)
+                            : ZavColors.mutedFg)),
+              ],
+            ),
+          ),
+          const SizedBox(width: 8),
+          Icon(Icons.chevron_right, size: 20, color: line),
         ],
       ),
     );
@@ -372,9 +440,9 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         EnterFade(
           delay: const Duration(milliseconds: 620),
           child: Text(
-            'Tempel link dari TikTok, Instagram, X, YouTube, Pinterest, dan '
-            'banyak lagi. ZaveDown ambil videonya lewat satu API — tanpa '
-            'watermark, tanpa ribet, tanpa iklan.',
+            'Tempel link TikTok, Instagram, X, YouTube, Facebook, Pinterest, '
+            'TeraBox — atau cari langsung di dalam app. Resolusi jalan di HP, '
+            'tanpa watermark, tanpa iklan.',
             style: TextStyle(
               fontFamily: 'DMMono',
               fontSize: 11.5,

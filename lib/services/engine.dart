@@ -1,5 +1,7 @@
 import '../models/media.dart';
+import 'enrich.dart';
 import 'platform.dart';
+import 'providers/direct.dart';
 import 'providers/facebook.dart';
 import 'providers/fxtwitter.dart';
 import 'providers/instagram.dart';
@@ -9,31 +11,42 @@ import 'providers/provider.dart';
 import 'providers/scrape.dart';
 import 'providers/snaptik.dart';
 import 'providers/ssstik.dart';
+import 'providers/terabox.dart';
 import 'providers/tikwm.dart';
 import 'providers/youtube.dart';
 
 /// Resolves a link into downloadable media.
 ///
-/// Nothing goes through `api.zavedya.id` any more: every provider calls the
-/// scraped upstream it wraps straight from the phone (siputzx for
+/// Nothing goes through `api.zavedya.id`: every provider calls the scraped
+/// upstream it wraps straight from the phone (siputzx for
 /// TikTok/IG/X/Facebook, the Invidious instance for YouTube, the platforms'
 /// own endpoints for the rest). The first provider that answers wins, so one
 /// source being down never leaves the user without a download.
+///
+/// After a resolver succeeds, [MediaEnricher] fills in the avatar and the top
+/// comments when the source exposes them.
 class DownloadEngine {
-  const DownloadEngine();
+  DownloadEngine({
+    String teraboxCookie = '',
+    MediaEnricher enricher = const MediaEnricher(),
+  })  : _enricher = enricher,
+        _chain = [
+          YoutubeProvider(),
+          InvidiousProvider(),
+          TikwmProvider(),
+          ScrapeApiProvider(),
+          FxTwitterProvider(),
+          FacebookProvider(),
+          InstagramProvider(),
+          PinterestProvider(),
+          SnaptikProvider(),
+          SsstikProvider(),
+          TeraboxProvider(cookie: teraboxCookie),
+          DirectMediaProvider(),
+        ];
 
-  static final List<DownloadProvider> _chain = [
-    YoutubeProvider(),
-    InvidiousProvider(),
-    TikwmProvider(),
-    ScrapeApiProvider(),
-    FxTwitterProvider(),
-    FacebookProvider(),
-    InstagramProvider(),
-    PinterestProvider(),
-    SnaptikProvider(),
-    SsstikProvider(),
-  ];
+  final List<DownloadProvider> _chain;
+  final MediaEnricher _enricher;
 
   /// Every platform has at least one provider in the chain, so any link is
   /// worth a try.
@@ -46,7 +59,8 @@ class DownloadEngine {
     final errors = <String>[];
     for (final provider in chain) {
       try {
-        return await provider.resolve(url);
+        final result = await provider.resolve(url);
+        return await _enricher.enrich(result);
       } catch (e) {
         errors.add('${provider.name}: $e');
       }

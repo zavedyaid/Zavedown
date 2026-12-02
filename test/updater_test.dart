@@ -60,4 +60,85 @@ void main() {
     expect(info.abis, isEmpty);
     expect(info.versionCodeForThisDevice, 10400);
   });
+
+  // Regression: a 1.6.0 phone whose ABI lookup failed compared the universal
+  // code (10700) against its own split code (12600) and answered "already up to
+  // date" — the app never offered 1.7.0.
+  test('a newer versionName wins even when the code is smaller', () {
+    final info = UpdateInfo.fromJson(<String, dynamic>{
+      'versionCode': 10700,
+      'versionName': '1.7.0',
+      'apkUrl': 'https://example.test/zavedown.apk',
+      'sha256': 'x',
+      'abis': {
+        'arm64-v8a': {
+          'url': 'https://example.test/zavedown-arm64-v8a.apk',
+          'sha256': 'y',
+          'versionCode': 12700,
+        },
+      },
+    });
+
+    Updater.abiOverride = 'arm64-v8a';
+    expect(
+      Updater.isNewer(info, installedName: '1.6.0', installedCode: 12600),
+      isTrue,
+    );
+
+    // ABI unknown: the code is the universal one (10700 < 12600), but the name
+    // still proves 1.7.0 > 1.6.0.
+    Updater.abiOverride = '';
+    expect(
+      Updater.isNewer(info, installedName: '1.6.0', installedCode: 12600),
+      isTrue,
+    );
+  });
+
+  test('the same version is not an update, higher code or not', () {
+    final info = UpdateInfo.fromJson(<String, dynamic>{
+      'versionCode': 10700,
+      'versionName': '1.7.0',
+      'apkUrl': 'https://example.test/zavedown.apk',
+      'sha256': 'x',
+    });
+    Updater.abiOverride = 'arm64-v8a';
+    expect(
+      Updater.isNewer(info, installedName: '1.7.0', installedCode: 10700),
+      isFalse,
+    );
+  });
+
+  test('a build-number-only rebuild of the same version still updates', () {
+    final info = UpdateInfo.fromJson(<String, dynamic>{
+      'versionCode': 10701,
+      'versionName': '1.7.0',
+      'apkUrl': 'https://example.test/zavedown.apk',
+      'sha256': 'x',
+      'abis': {
+        'arm64-v8a': {
+          'url': 'https://example.test/zavedown-arm64-v8a.apk',
+          'sha256': 'y',
+          'versionCode': 12701,
+        },
+      },
+    });
+    Updater.abiOverride = 'arm64-v8a';
+    expect(
+      Updater.isNewer(info, installedName: '1.7.0', installedCode: 12700),
+      isTrue,
+    );
+    // A manifest that does not describe this device's split must not tempt the
+    // app into comparing a split code with the universal one.
+    expect(
+      Updater.isNewer(info, installedName: '1.7.0', installedCode: 12701),
+      isFalse,
+    );
+  });
+
+  test('version parsing tolerates a v-prefix and short forms', () {
+    expect(Updater.compareVersions('1.7', '1.7.0'), 0);
+    expect(Updater.compareVersions('v1.8.0', '1.7.9'), greaterThan(0));
+    expect(Updater.compareVersions('1.10.0', '1.9.0'), greaterThan(0));
+    expect(Updater.parseVersion('nope'), isNull);
+  });
 }

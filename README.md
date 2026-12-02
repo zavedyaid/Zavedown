@@ -10,6 +10,11 @@ langsung sumber scrape-nya (API scrape untuk TikTok/IG/X/Facebook, InnerTube +
 Invidious untuk YouTube), lalu mengunduh URL media mentahnya. Tanpa API key,
 tanpa login. Tiap platform punya beberapa jalur cadangan.
 
+**Update tidak nyangkut lagi.** Pembanding versi memakai `versionName` (bukan
+cuma `versionCode`), karena `--split-per-abi` memberi tiap APK kode sendiri
+(base + offset ABI). Ada juga cache-buster + fallback ke GitHub Releases API,
+jadi manifes basi tidak lagi bikin app bilang "sudah versi terbaru".
+
 ## Tampilan
 
 UI neo-brutalist — sudut tajam, border hitam 2px, hard offset shadow, accent
@@ -31,6 +36,18 @@ Digenerate oleh `tool/gen_icon.py`.
 
 ## Fitur
 
+- **Cari di dalam app** — ketik kata kunci, pilih tab Video / Foto / Audio.
+  Video & audio dari YouTube (Invidious), foto Creative Commons dari Openverse
+  (lisensi ikut ditampilkan). Hasil ketuk langsung masuk ke layar hasil.
+- **Postingan slide** — semua foto disimpan sebagai **ZIP** (plus `caption.txt`),
+  atau dirender jadi **video MP4** di HP (MediaCodec, tanpa ffmpeg), durasi per
+  foto diatur di Pengaturan.
+- **TeraBox** — link share dibaca langsung (judul, daftar file, ukuran,
+  thumbnail). TeraBox sekarang menolak unduhan anonim, jadi download butuh
+  cookie akun (`ndus`) yang ditempel di Pengaturan; tanpa itu app menjelaskan
+  alasannya alih-alih gagal diam-diam.
+- **Link media langsung** — URL `.mp4/.mp3/.jpg` dari host apa pun tetap bisa
+  diunduh.
 - **Preview lengkap** — begitu link berhasil, tampil cover / video (tap to
   play), slideshow foto yang bisa di-slide, caption + tombol *Salin Caption*,
   kartu author (foto profil + username), statistik (Views / Likes / Comments /

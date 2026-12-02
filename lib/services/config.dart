@@ -14,6 +14,8 @@ class AppConfig {
   static const _kHistory = 'history';
   static const _kLastUpdateCheck = 'last_update_check';
   static const _kDevNoticeSeen = 'dev_notice_seen';
+  static const _kTeraboxCookie = 'terabox_cookie';
+  static const _kSlidesVideo = 'slides_to_video';
 
   static Future<AppConfig> load() async {
     final prefs = await SharedPreferences.getInstance();
@@ -45,4 +47,23 @@ class AppConfig {
   bool get devNoticeSeen => _prefs.getBool(_kDevNoticeSeen) ?? false;
 
   Future<void> markDevNoticeSeen() => _prefs.setBool(_kDevNoticeSeen, true);
+
+  /// Optional TeraBox account cookie (`ndus=…`). TeraBox refuses anonymous
+  /// downloads, so this is what turns its support from metadata into a file.
+  String get teraboxCookie => _prefs.getString(_kTeraboxCookie) ?? '';
+
+  Future<void> setTeraboxCookie(String value) async {
+    final v = value.trim();
+    if (v.isEmpty) {
+      await _prefs.remove(_kTeraboxCookie);
+    } else {
+      await _prefs.setString(_kTeraboxCookie, v);
+    }
+  }
+
+  /// Seconds each photo is shown when a slide post is rendered into a video.
+  int get slideSeconds => _prefs.getInt(_kSlidesVideo) ?? 2;
+
+  Future<void> setSlideSeconds(int value) =>
+      _prefs.setInt(_kSlidesVideo, value.clamp(1, 10));
 }

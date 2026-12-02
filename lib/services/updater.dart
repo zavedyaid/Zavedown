@@ -159,12 +159,106 @@ class Updater {
     return pkg.version;
   }
 
+  /// `1.7.0` / `v1.7` / `2.0.0-beta` -> `[1, 7, 0]`. Null when unparseable.
+  static List<int>? parseVersion(String raw) {
+    final cleaned = raw.trim().replaceFirst(RegExp(r'^[vV]'), '');
+    final m = RegExp(r'^(\d+(?:\.\d+)*)').firstMatch(cleaned);
+    if (m == null) return null;
+    return m.group(1)!.split('.').map((p) => int.tryParse(p) ?? 0).toList();
+  }
+
+  /// Semver-ish compare: `<0` when [a] is older, `0` when equal.
+  static int compareVersions(String a, String b) {
+    final pa = parseVersion(a);
+    final pb = parseVersion(b);
+    if (pa == null || pb == null) return 0;
+    final len = pa.length > pb.length ? pa.length : pb.length;
+    for (var i = 0; i < len; i++) {
+      final x = i < pa.length ? pa[i] : 0;
+      final y = i < pb.length ? pb[i] : 0;
+      if (x != y) return x < y ? -1 : 1;
+    }
+    return 0;
+  }
+
+  /// Whether [info] is a newer build than what is installed.
+  ///
+  /// The version NAME is the authority: `--split-per-abi` rewrites each APK's
+  /// versionCode (base + ABI offset), and on a device where the ABI cannot be
+  /// resolved the app would compare the universal code (10700) against its own
+  /// split code (12700) and wrongly conclude "already up to date" — exactly the
+  /// bug that kept 1.6.0 phones from seeing 1.7.0. The versionCode is only a
+  /// tie-breaker when both names are equal.
+  @visibleForTesting
+  static bool isNewer(
+    UpdateInfo info, {
+    required String installedName,
+    required int installedCode,
+  }) {
+    final byName = compareVersions(info.versionName, installedName);
+    if (byName != 0) return byName > 0;
+
+    // Same name (e.g. a rebuild that only bumped the build number): only trust
+    // the code when the manifest actually knows this device's split.
+    if (deviceAbi.isNotEmpty && info.forThisDevice == null) return false;
+    return info.versionCodeForThisDevice > installedCode;
+  }
+
+  /// Query-param timestamp so no proxy/CDN hands back a stale manifest.
+  static String _bust(String url) {
+    final sep = url.contains('?') ? '&' : '?';
+    return '$url${sep}t=${DateTime.now().millisecondsSinceEpoch}';
+  }
+
   /// Fetches the manifest and returns non-null only when a NEWER build exists.
+  ///
+  /// Two independent sources are consulted: `latest.json` next to the release
+  /// (fast, carries SHA-256 + per-ABI codes) and the GitHub releases API (works
+  /// even when a release forgot to upload the manifest). A newer tag on either
+  /// one is enough to offer the update.
   static Future<UpdateInfo?> check() async {
+    final installedName = await installedVersionName();
+    final installedCode = await installedVersionCode();
+
+    UpdateInfo? manifest;
+    Object? manifestError;
+    try {
+      manifest = await _manifest();
+    } on Exception catch (e) {
+      manifestError = e;
+    }
+
+    if (manifest != null &&
+        isNewer(manifest,
+            installedName: installedName, installedCode: installedCode)) {
+      return manifest;
+    }
+
+    // `latest.json` missing/stale → fall back to the API's latest tag.
+    try {
+      final api = await _fromApi();
+      if (api != null &&
+          isNewer(api,
+              installedName: installedName, installedCode: installedCode)) {
+        return api;
+      }
+    } on Exception catch (e) {
+      debugPrint('ZaveDown: releases API fallback failed -> $e');
+    }
+
+    if (manifest == null && manifestError != null) {
+      throw manifestError is UpdateError
+          ? manifestError
+          : UpdateError('Gagal cek update: $manifestError');
+    }
+    return null;
+  }
+
+  static Future<UpdateInfo> _manifest() async {
     http.Response res;
     try {
       res = await http
-          .get(Uri.parse('$base/latest.json'), headers: _headers)
+          .get(Uri.parse(_bust('$base/latest.json')), headers: _headers)
           .timeout(const Duration(seconds: 20));
     } on Exception catch (e) {
       throw UpdateError('Gagal cek update: ${e.toString().split(':').last.trim()}');
@@ -179,10 +273,54 @@ class Updater {
       throw UpdateError('Manifest bukan JSON yang valid');
     }
     final info = UpdateInfo.fromJson(json);
-    if (info.downloadUrl.isEmpty) throw UpdateError('Manifest tidak berisi apkUrl');
+    if (info.downloadUrl.isEmpty) {
+      throw UpdateError('Manifest tidak berisi apkUrl');
+    }
+    return info;
+  }
 
-    final current = await installedVersionCode();
-    return info.versionCodeForThisDevice > current ? info : null;
+  /// Latest GitHub release, used when the manifest is absent or out of date.
+  static Future<UpdateInfo?> _fromApi() async {
+    if (_kBaseOverride.isNotEmpty) return null; // custom mirror: no GitHub API
+    final res = await http.get(
+      Uri.parse('https://api.github.com/repos/$_kRepo/releases/latest'),
+      headers: {..._headers, 'Accept': 'application/vnd.github+json'},
+    ).timeout(const Duration(seconds: 20));
+    if (res.statusCode != 200) return null;
+
+    final json = jsonDecode(utf8.decode(res.bodyBytes)) as Map<String, dynamic>;
+    final name = (json['tag_name'] ?? '').toString().replaceFirst(RegExp(r'^[vV]'), '');
+    if (parseVersion(name) == null) return null;
+
+    final assets = (json['assets'] as List?) ?? const [];
+    String? urlFor(String needle) {
+      for (final a in assets) {
+        if (a is! Map) continue;
+        final assetName = (a['name'] ?? '').toString();
+        if (assetName.contains(needle)) {
+          final url = (a['browser_download_url'] ?? '').toString();
+          if (url.isNotEmpty) return url;
+        }
+      }
+      return null;
+    }
+
+    final universal = urlFor('zavedown.apk') ?? urlFor('arm64-v8a');
+    if (universal == null) return null;
+
+    final abis = <String, AbiAsset>{};
+    for (final abi in const ['arm64-v8a', 'armeabi-v7a', 'x86_64']) {
+      final url = urlFor('zavedown-$abi.apk');
+      if (url != null) abis[abi] = AbiAsset(url: url, sha256: '');
+    }
+
+    return UpdateInfo(
+      versionCode: 0,
+      versionName: name,
+      apkUrl: universal,
+      sha256: '',
+      abis: abis,
+    );
   }
 
   /// Downloads the APK for this device's ABI into the cache dir, reporting

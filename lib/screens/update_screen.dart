@@ -39,8 +39,9 @@ Future<void> checkAndPromptUpdate(
   if (info == null) {
     if (manual) {
       final v = await Updater.installedVersionName();
+      final code = await Updater.installedVersionCode();
       messenger.showSnackBar(
-        SnackBar(content: Text('ZaveDown sudah versi terbaru (v$v)')),
+        SnackBar(content: Text('ZaveDown v$v ($code) sudah versi terbaru')),
       );
     }
     return;

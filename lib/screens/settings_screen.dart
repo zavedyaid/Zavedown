@@ -24,11 +24,21 @@ class SettingsScreen extends StatefulWidget {
 class _SettingsScreenState extends State<SettingsScreen> {
   String _version = '…';
   bool _checking = false;
+  late final TextEditingController _tbCookie;
+  int _seconds = 2;
 
   @override
   void initState() {
     super.initState();
+    _tbCookie = TextEditingController(text: widget.config.teraboxCookie);
+    _seconds = widget.config.slideSeconds;
     _loadVersion();
+  }
+
+  @override
+  void dispose() {
+    _tbCookie.dispose();
+    super.dispose();
   }
 
   Future<void> _loadVersion() async {
@@ -118,6 +128,118 @@ class _SettingsScreenState extends State<SettingsScreen> {
                               await widget.config.clearHistory();
                               if (context.mounted) zavToast(context, 'Riwayat link dihapus');
                             },
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: 24),
+                    _sectionTitle('TERABOX', dark),
+                    NeoCard(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          const Text('Cookie akun (ndus)',
+                              style: TextStyle(
+                                  fontFamily: 'DMMono',
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.w500)),
+                          const SizedBox(height: 6),
+                          Text(
+                            'TeraBox nolak download tanpa login. Salin cookie '
+                            '"ndus" dari browser (sudah login di terabox.com), '
+                            'tempel di sini — cuma disimpan di HP kamu.',
+                            style: TextStyle(
+                                fontFamily: 'DMMono',
+                                fontSize: 10,
+                                height: 1.5,
+                                color: dark
+                                    ? const Color(0xFFB4B4B8)
+                                    : ZavColors.mutedFg),
+                          ),
+                          const SizedBox(height: 10),
+                          TextField(
+                            controller: _tbCookie,
+                            maxLines: 2,
+                            minLines: 1,
+                            style: const TextStyle(fontFamily: 'DMMono', fontSize: 11),
+                            decoration: const InputDecoration(
+                              hintText: 'ndus=xxxxxxxx',
+                            ),
+                          ),
+                          const SizedBox(height: 10),
+                          Row(
+                            children: [
+                              NeoButton(
+                                label: 'Simpan cookie',
+                                small: true,
+                                icon: Icons.save_outlined,
+                                onTap: () async {
+                                  await widget.config.setTeraboxCookie(_tbCookie.text);
+                                  if (context.mounted) {
+                                    zavToast(context, 'Cookie TeraBox disimpan');
+                                  }
+                                },
+                              ),
+                              const SizedBox(width: 8),
+                              NeoButton(
+                                label: 'Hapus',
+                                small: true,
+                                icon: Icons.delete_outline,
+                                onTap: () async {
+                                  _tbCookie.clear();
+                                  await widget.config.setTeraboxCookie('');
+                                  if (context.mounted) {
+                                    zavToast(context, 'Cookie TeraBox dihapus');
+                                  }
+                                },
+                              ),
+                            ],
+                          ),
+                          const Divider(height: 26),
+                          const Text('Durasi per foto (slide → video)',
+                              style: TextStyle(
+                                  fontFamily: 'DMMono',
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.w500)),
+                          const SizedBox(height: 10),
+                          Row(
+                            children: [
+                              for (final s in const [1, 2, 3, 5]) ...[
+                                Expanded(
+                                  child: GestureDetector(
+                                    onTap: () async {
+                                      setState(() => _seconds = s);
+                                      await widget.config.setSlideSeconds(s);
+                                    },
+                                    behavior: HitTestBehavior.opaque,
+                                    child: Container(
+                                      padding: const EdgeInsets.symmetric(vertical: 10),
+                                      alignment: Alignment.center,
+                                      decoration: BoxDecoration(
+                                        color: _seconds == s
+                                            ? ZavColors.accent
+                                            : Colors.transparent,
+                                        border: Border.all(
+                                          color: dark ? ZavColors.darkInk : ZavColors.ink,
+                                          width: 2,
+                                        ),
+                                      ),
+                                      child: Text('${s}s',
+                                          style: TextStyle(
+                                              fontFamily: 'DMMono',
+                                              fontSize: 11.5,
+                                              fontWeight: FontWeight.w500,
+                                              color: _seconds == s
+                                                  ? Colors.white
+                                                  : (dark
+                                                      ? ZavColors.darkInk
+                                                      : ZavColors.ink))),
+                                    ),
+                                  ),
+                                ),
+                                if (s != 5) const SizedBox(width: 8),
+                              ],
+                            ],
                           ),
                         ],
                       ),

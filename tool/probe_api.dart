@@ -16,7 +16,7 @@ const cases = <(String, String)>[
 ];
 
 Future<void> main() async {
-  const engine = DownloadEngine();
+  final engine = DownloadEngine();
   for (final (label, url) in cases) {
     final sw = Stopwatch()..start();
     try {

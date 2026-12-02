@@ -1,5 +1,6 @@
 enum PlatformKind {
   tiktok,
+  terabox,
   instagram,
   twitter,
   youtube,
@@ -21,6 +22,17 @@ class PlatformInfo {
 const _hostMap = <String, PlatformKind>{
   'tiktok.com': PlatformKind.tiktok,
   'douyin.com': PlatformKind.tiktok,
+  'terabox.com': PlatformKind.terabox,
+  'terabox.app': PlatformKind.terabox,
+  'teraboxapp.com': PlatformKind.terabox,
+  '1024terabox.com': PlatformKind.terabox,
+  '1024tera.com': PlatformKind.terabox,
+  'terasharelink.com': PlatformKind.terabox,
+  '4funbox.com': PlatformKind.terabox,
+  'mirrobox.com': PlatformKind.terabox,
+  'nephobox.com': PlatformKind.terabox,
+  'freeterabox.com': PlatformKind.terabox,
+  'terafileshare.com': PlatformKind.terabox,
   'instagram.com': PlatformKind.instagram,
   'instagr.am': PlatformKind.instagram,
   'twitter.com': PlatformKind.twitter,
@@ -64,6 +76,8 @@ String platformLabel(PlatformKind kind) {
   switch (kind) {
     case PlatformKind.tiktok:
       return 'tiktok';
+    case PlatformKind.terabox:
+      return 'terabox';
     case PlatformKind.instagram:
       return 'instagram';
     case PlatformKind.twitter:

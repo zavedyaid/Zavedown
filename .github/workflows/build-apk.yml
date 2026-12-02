@@ -145,12 +145,16 @@ jobs:
           body: |
             ZaveDown ${{ steps.ver.outputs.name }} — downloader all-in-one yang **scrape langsung di HP**.
 
-            - Platform: **TikTok, YouTube, Facebook, Twitter/X, Pinterest, Instagram**.
-            - Preview lengkap: video/slideshow, caption + salin, author + stats.
+            - Platform: **TikTok, YouTube, Facebook, Twitter/X, Instagram, Pinterest, TeraBox**, plus link media langsung.
+            - **Pencarian di dalam app**: video (YouTube), foto (Openverse), audio (M4A dari YouTube).
+            - Profil + komentar: avatar channel, statistik, dan komentar teratas (YouTube & TikTok).
+            - Postingan slide: **download ZIP** semua foto, atau **render jadi video MP4** langsung di HP.
             - Pilih format & kualitas: video, audio, atau gambar.
             - Murni scraper on-device — tanpa server, tanpa API key.
             - APK dipecah per ABI, jadi update-nya cuma ambil versi HP kamu (jauh lebih kecil dari 50 MB).
             - Update wajib: begitu versi baru ada, tombol download otomatis mati sampai app-nya di-update.
+              Perbandingan versi sekarang pakai **versionName**, jadi update tidak lagi nyangkut
+              "sudah versi terbaru" saat APK-nya di-split per ABI.
 
             APK terpasang lewat `zavedown.apk` (nama tetap, varian arm64).
             Aplikasi lama bisa update sendiri dari dalam app.

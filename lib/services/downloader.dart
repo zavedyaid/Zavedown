@@ -60,7 +60,9 @@ class FileDownloader {
     final file = File('${dir.path}/${_fileName(result, option)}');
 
     final request = http.Request('GET', Uri.parse(option.url));
-    request.headers.addAll(browserHeaders(extra: {'Accept': '*/*'}));
+    request.headers
+      ..addAll(browserHeaders(extra: {'Accept': '*/*'}))
+      ..addAll(option.headers ?? const {});
     final response = await httpClient.send(request).timeout(const Duration(seconds: 30));
     if (response.statusCode < 200 || response.statusCode >= 300) {
       throw HttpError('Server balas ${response.statusCode}', response.statusCode);

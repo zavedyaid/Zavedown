@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:open_filex/open_filex.dart';
@@ -10,6 +12,8 @@ import '../core/ui.dart';
 import '../models/media.dart';
 import '../services/config.dart';
 import '../services/download_manager.dart';
+import '../services/history_store.dart';
+import '../services/slideshow.dart';
 import '../services/updater.dart';
 import 'queue_screen.dart';
 import 'update_screen.dart';
@@ -33,6 +37,10 @@ class ResultScreen extends StatefulWidget {
 
 class _ResultScreenState extends State<ResultScreen> {
   final Map<int, DownloadTask> _tasks = {};
+  final SlideBundle _slides = SlideBundle();
+  List<File>? _slideFiles;
+  bool _slideBusy = false;
+  String _slideStatus = '';
   int _selected = 0;
   _Priority _priority = _Priority.high;
   DateTime? _scheduled;
@@ -83,6 +91,150 @@ class _ResultScreenState extends State<ResultScreen> {
     setState(() => _scheduled = null);
   }
 
+  // ------------------------------------------------------------ slide tools
+
+  Future<List<File>> _loadSlides() async {
+    final cached = _slideFiles;
+    if (cached != null) return cached;
+    final files = await _slides.fetchSlides(
+      widget.result,
+      onProgress: (done, total) {
+        if (mounted) setState(() => _slideStatus = 'Mengunduh foto $done/$total');
+      },
+    );
+    _slideFiles = files;
+    return files;
+  }
+
+  Future<void> _runSlideTask(Future<File> Function(List<File>) task,
+      {required String ext}) async {
+    if (_slideBusy) return;
+    setState(() {
+      _slideBusy = true;
+      _slideStatus = 'Menyiapkan foto…';
+    });
+    try {
+      final files = await _loadSlides();
+      if (mounted) setState(() => _slideStatus = ext == 'zip'
+          ? 'Membuat ZIP…'
+          : 'Merender video…');
+      final out = await task(files);
+      await widget.manager.history.add(HistoryRecord(
+        title: widget.result.title,
+        platform: widget.result.platform,
+        path: out.path,
+        ext: ext,
+        bytes: await out.length(),
+        savedAt: DateTime.now(),
+        thumbnail: widget.result.thumbnail,
+        sourceUrl: widget.result.sourceUrl,
+        quality: ext == 'zip' ? 'slides' : 'slides-video',
+      ));
+      if (!mounted) return;
+      zavToast(context, 'Tersimpan: ${out.path.split('/').last}');
+    } catch (e) {
+      if (mounted) zavToast(context, e.toString());
+    } finally {
+      if (mounted) {
+        setState(() {
+          _slideBusy = false;
+          _slideStatus = '';
+        });
+      }
+    }
+  }
+
+  Widget _slideTools(bool dark) {
+    final line = dark ? ZavColors.darkInk : ZavColors.ink;
+    return NeoCard(
+      padding: const EdgeInsets.all(12),
+      offset: ZavTheme.shadowBtn,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Text('FOTO / SLIDE',
+                  style: TextStyle(
+                      fontFamily: 'Anton',
+                      fontSize: 14,
+                      letterSpacing: 0.5,
+                      color: line)),
+              const Spacer(),
+              NeoTag(
+                label: '${widget.result.slides.length} foto',
+                icon: Icons.photo_library_outlined,
+              ),
+            ],
+          ),
+          const SizedBox(height: 4),
+          Text(
+            'Simpan semua foto sebagai ZIP, atau jadikan satu video MP4.',
+            style: TextStyle(
+                fontFamily: 'DMMono',
+                fontSize: 10,
+                height: 1.5,
+                color: dark ? const Color(0xFFB4B4B8) : ZavColors.mutedFg),
+          ),
+          const SizedBox(height: 10),
+          Row(
+            children: [
+              Expanded(
+                child: NeoButton(
+                  label: 'Download ZIP',
+                  icon: Icons.folder_zip_outlined,
+                  small: true,
+                  expand: true,
+                  onTap: _slideBusy
+                      ? null
+                      : () => _runSlideTask(
+                            (files) => _slides.zip(widget.result, files),
+                            ext: 'zip',
+                          ),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: NeoButton(
+                  label: 'Jadikan video',
+                  icon: Icons.movie_filter_outlined,
+                  small: true,
+                  expand: true,
+                  filled: true,
+                  onTap: _slideBusy
+                      ? null
+                      : () => _runSlideTask(
+                            (files) => _slides.renderVideo(
+                              widget.result,
+                              files,
+                              secondsPerSlide: widget.config.slideSeconds,
+                            ),
+                            ext: 'mp4',
+                          ),
+                ),
+              ),
+            ],
+          ),
+          if (_slideBusy) ...[
+            const SizedBox(height: 10),
+            Row(
+              children: [
+                const SizedBox(
+                  width: 14,
+                  height: 14,
+                  child: CircularProgressIndicator(strokeWidth: 2),
+                ),
+                const SizedBox(width: 8),
+                Text(_slideStatus,
+                    style: const TextStyle(fontFamily: 'DMMono', fontSize: 10)),
+              ],
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final dark = Theme.of(context).brightness == Brightness.dark;
@@ -113,6 +265,10 @@ class _ResultScreenState extends State<ResultScreen> {
                     padding: const EdgeInsets.fromLTRB(16, 18, 16, 40),
                     children: [
                       _preview(dark),
+                      if (result.isSlideshow) ...[
+                        const SizedBox(height: 12),
+                        _slideTools(dark),
+                      ],
                       const SizedBox(height: 16),
                       _authorCard(dark),
                       if (result.stats != null && !result.stats!.isEmpty) ...[
