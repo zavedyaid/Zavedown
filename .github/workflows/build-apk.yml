@@ -16,6 +16,11 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          # Full history + tags: the Stage-assets step derives the release notes
+          # from the commits since the previous tag, which a shallow clone
+          # cannot see (that is what killed v1.8.1/v1.8.2 at Stage assets).
+          fetch-depth: 0
 
       - name: Set up JDK 17
         uses: actions/setup-java@v4
@@ -125,9 +130,11 @@ jobs:
           # small "API + tampilan" patch does not look like a mystery 20 MB.
           PREV="$(git describe --tags --abbrev=0 'HEAD^' 2>/dev/null || true)"
           if [ -n "$PREV" ]; then RANGE="$PREV..HEAD"; else RANGE="HEAD~8..HEAD"; fi
-          NOTES="$(git log --pretty=format:'%s' "$RANGE" 2>/dev/null \
-            | grep -v '^$' | head -8 \
-            | python3 -c 'import json,sys; print(json.dumps([l.strip() for l in sys.stdin if l.strip()]))')"
+          # No `head` in the pipe: it closes the pipe early, git log dies with
+          # SIGPIPE (141) and `set -o pipefail` aborts the whole release.
+          NOTES="$(git log -n 8 --pretty=format:'%s' "$RANGE" 2>/dev/null \
+            | python3 -c 'import json,sys; print(json.dumps([l.strip() for l in sys.stdin if l.strip()]))' \
+            || true)"
           # `[ -z … ] && …` returns 1 when NOTES is non-empty, and `set -e`
           # would abort the whole release right here — use an if block.
           if [ -z "$NOTES" ]; then NOTES="[]"; fi
