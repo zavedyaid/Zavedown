@@ -68,15 +68,21 @@ class _UpdateDialogState extends State<UpdateDialog> {
   double _progress = 0;
   String? _error;
 
-  /// `1,2 MB` or empty when the manifest carries no size.
-  String get _size => widget.info.downloadSizeLabel;
+  /// "Mengunduh patch 2,1 MB" / "Memasang patch" while the update runs.
+  String? _stage;
+
+  /// Bytes this install will actually pull: the delta when one applies.
+  int get _bytes => widget.info.bytesFor(Updater.installedCode);
+
+  /// True when the update is a bsdiff delta from the installed build.
+  bool get _isPatch => widget.info.patchApplies(Updater.installedCode);
+
+  /// `2,1 MB` / empty when the manifest carries no size.
+  String get _size => Updater.formatBytes(_bytes);
 
   /// A UI-only patch is a couple of MB; say so out loud so nobody assumes the
-  /// popup means another 50 MB download.
-  bool get _small {
-    final b = widget.info.downloadBytes;
-    return b > 0 && b <= 12 * 1024 * 1024;
-  }
+  /// popup means another 20 MB download.
+  bool get _small => _bytes > 0 && _bytes <= 12 * 1024 * 1024;
 
   String get _abi => Updater.deviceAbi.isEmpty ? 'universal' : Updater.deviceAbi;
 
@@ -85,6 +91,11 @@ class _UpdateDialogState extends State<UpdateDialog> {
   String get _body {
     final v = widget.info.versionName;
     final size = _size;
+    if (_isPatch && size.isNotEmpty) {
+      return 'Versi baru v$v sudah rilis. Yang berubah cuma sebagian kecil, jadi '
+          'unduhannya cuma patch ±$size untuk $_abi — bukan APK penuh, dan '
+          'langsung terpasang dari dalam app.';
+    }
     if (size.isEmpty) {
       return 'Versi baru v$v sudah rilis. Unduh dan pasang langsung di app ini — '
           'yang ke-download cuma versi buat HP kamu.';
@@ -110,10 +121,13 @@ class _UpdateDialogState extends State<UpdateDialog> {
       _progress = 0;
     });
     try {
-      final file = await Updater.download(
+      final file = await Updater.fetchUpdate(
         widget.info,
         onProgress: (p) {
           if (mounted) setState(() => _progress = p);
+        },
+        onStage: (stage) {
+          if (mounted) setState(() => _stage = stage);
         },
       );
       if (!mounted) return;
@@ -214,8 +228,9 @@ class _UpdateDialogState extends State<UpdateDialog> {
                   const SizedBox(height: 8),
                   Text(
                     _progress == 0
-                        ? 'Mengunduh…'
-                        : 'Mengunduh ${(_progress * 100).toStringAsFixed(0)}%',
+                        ? (_stage ?? 'Mengunduh…')
+                        : '${_stage ?? 'Mengunduh'} — '
+                            '${(_progress * 100).toStringAsFixed(0)}%',
                     style: const TextStyle(fontFamily: 'DMMono', fontSize: 11),
                   ),
                 ],
@@ -241,7 +256,9 @@ class _UpdateDialogState extends State<UpdateDialog> {
                     ),
                     NeoButton(
                       label: _error == null
-                          ? (_size.isEmpty ? 'Unduh & Pasang' : 'Unduh ±$_size')
+                          ? (_size.isEmpty
+                              ? 'Unduh & Pasang'
+                              : (_isPatch ? 'Update ±$_size' : 'Unduh ±$_size'))
                           : 'Coba lagi',
                       icon: Icons.system_update_alt,
                       filled: true,

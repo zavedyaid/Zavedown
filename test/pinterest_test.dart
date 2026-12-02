@@ -77,6 +77,30 @@ void main() {
     expect(id.commentCount, 56);
   });
 
+  // The modern embed page keeps everything under `xdt_shortcode_media`, with
+  // comments as `edge_media_to_parent_comment` edges — that is what a phone
+  // actually downloads, and the commented text carries escaped quotes.
+  test('Instagram embed comments keep their author and escaped text', () {
+    const html = r'''
+<script type="application/json" data-sjs>
+{"require":[["ScheduledServerJS"]],"xdt_shortcode_media":
+{"owner":{"username":"nasa","profile_pic_url_hd":"https://cdn.test/avatar-hd.jpg"},
+"edge_media_to_parent_comment":{"count":3,"edges":[
+{"node":{"id":"1","text":"Keren banget!","owner":{"username":"budi"}}},
+{"node":{"id":"2","text":"Wah \"mantap\"","owner":{"username":"sari"}}}]}}}
+</script>
+''';
+
+    final id = InstagramProvider.parseEmbed(html);
+    expect(id.username, 'nasa');
+    expect(id.avatar, 'https://cdn.test/avatar-hd.jpg');
+    expect(id.comments, hasLength(2));
+    expect(id.comments.first.author, 'budi');
+    expect(id.comments.first.text, 'Keren banget!');
+    expect(id.comments[1].author, 'sari');
+    expect(id.comments[1].text, 'Wah "mantap"');
+  });
+
   test('Instagram shortcode parsing covers posts, reels and tv', () {
     expect(InstagramProvider.shortcode('https://www.instagram.com/reel/AbC-1_/'),
         'AbC-1_');

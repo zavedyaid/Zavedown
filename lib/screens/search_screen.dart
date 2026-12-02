@@ -42,6 +42,9 @@ class _SearchScreenState extends State<SearchScreen> {
   String? _error;
   List<SearchHit> _hits = const [];
 
+  /// `youtube 20 · tiktok diblokir (HTTP 403)` — which sources answered.
+  String _status = '';
+
   @override
   void dispose() {
     _controller.dispose();
@@ -55,23 +58,35 @@ class _SearchScreenState extends State<SearchScreen> {
       return;
     }
     FocusScope.of(context).unfocus();
+    final wanted = kind ?? _kind;
+    var chosen = platform ?? _platform;
+    // Pinterest cannot answer a video query, Audius cannot answer a photo one:
+    // switching kind with those chips selected would search nothing at all.
+    if (!SearchPlatform.forKind(wanted).contains(chosen)) {
+      chosen = SearchPlatform.all;
+    }
     setState(() {
       _busy = true;
       _error = null;
-      _kind = kind ?? _kind;
-      _platform = platform ?? _platform;
+      _kind = wanted;
+      _platform = chosen;
     });
     try {
-      final hits = await _search.search(q, _kind, platform: _platform);
+      final outcome =
+          await _search.searchDetailed(q, _kind, platform: _platform);
       if (!mounted) return;
       setState(() {
-        _hits = hits;
+        _hits = outcome.hits;
+        _status = outcome.statusLine;
         _busy = false;
-        if (hits.isEmpty) {
-          _error = _platform == SearchPlatform.all
-              ? 'Tidak ada hasil untuk "$q"'
-              : 'Tidak ada hasil ${_platform.label} untuk "$q" — coba '
-                  'platform lain atau pilih Semua';
+        if (outcome.hits.isEmpty) {
+          final blocked = outcome.sources.where((s) => !s.ok).toList();
+          _error = blocked.isEmpty
+              ? (_platform == SearchPlatform.all
+                  ? 'Tidak ada hasil untuk "$q"'
+                  : 'Tidak ada hasil ${_platform.label} untuk "$q" — coba '
+                      'platform lain atau pilih Semua')
+              : 'Tidak ada hasil: ${blocked.map((s) => '${s.source} ${s.error}').join(', ')}';
         }
       });
     } catch (e) {
@@ -205,7 +220,8 @@ class _SearchScreenState extends State<SearchScreen> {
                                 spacing: 6,
                                 runSpacing: 6,
                                 children: [
-                                  for (final platform in SearchPlatform.values)
+                                  for (final platform
+                                      in SearchPlatform.forKind(_kind))
                                     _platformChip(platform, line),
                                 ],
                               ),
@@ -246,6 +262,17 @@ class _SearchScreenState extends State<SearchScreen> {
                                   fontSize: 11.5,
                                   height: 1.5,
                                   color: ZavColors.accent)),
+                        ],
+                        if (_status.isNotEmpty && !_busy) ...[
+                          const SizedBox(height: 2),
+                          Text(
+                            _status,
+                            style: TextStyle(
+                              fontFamily: 'DMMono',
+                              fontSize: 9,
+                              color: dark ? const Color(0xFF8A8A90) : ZavColors.mutedFg,
+                            ),
+                          ),
                         ],
                         if (_hits.isNotEmpty) ...[
                           const SizedBox(height: 20),
@@ -302,7 +329,7 @@ class _SearchScreenState extends State<SearchScreen> {
   String _sourceLabel() {
     switch (_platform) {
       case SearchPlatform.tiktok:
-        return 'TikTok saja · search lewat tikwm';
+        return 'TikTok saja · tikwm + cadangan web search';
       case SearchPlatform.youtube:
         return _kind == SearchKind.audio
             ? 'YouTube saja · audio track'
@@ -316,7 +343,7 @@ class _SearchScreenState extends State<SearchScreen> {
       case SearchPlatform.all:
         switch (_kind) {
           case SearchKind.video:
-            return 'TikTok + YouTube + Pinterest';
+            return 'TikTok + YouTube';
           case SearchKind.photo:
             return 'Pinterest + Wikimedia + Openverse';
           case SearchKind.audio:

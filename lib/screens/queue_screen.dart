@@ -179,7 +179,7 @@ class QueueScreen extends StatelessWidget {
             ),
             const SizedBox(height: 4),
             Text(
-                '${p?.receivedLabel ?? '0 B'} / ${p?.totalLabel ?? '?'}'
+                '${p?.detailLine ?? '0 B'}'
                 '${task.stage == null ? '' : ' · ${task.stage}'}',
                 style: const TextStyle(fontFamily: 'DMMono', fontSize: 10)),
           ],

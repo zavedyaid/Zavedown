@@ -9,6 +9,7 @@ import 'package:open_filex/open_filex.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 import 'package:path_provider/path_provider.dart';
 
+import 'apk_patch.dart';
 import 'http_client.dart';
 
 /// GitHub repo that publishes ZaveDown releases. Overridable at build time:
@@ -37,6 +38,7 @@ class AbiAsset {
     required this.sha256,
     this.versionCode = 0,
     this.bytes = 0,
+    this.patch,
   });
   final String url;
   final String sha256;
@@ -46,11 +48,49 @@ class AbiAsset {
   /// show the user how big the update really is ("±1,2 MB").
   final int bytes;
 
-  factory AbiAsset.fromJson(Map<String, dynamic> json) => AbiAsset(
+  /// Optional delta from the previous release's APK of this ABI.
+  final AbiPatch? patch;
+
+  factory AbiAsset.fromJson(Map<String, dynamic> json) {
+    final rawPatch = json['patch'];
+    return AbiAsset(
+      url: json['url']?.toString() ?? '',
+      sha256: json['sha256']?.toString() ?? '',
+      versionCode: (json['versionCode'] as num?)?.toInt() ?? 0,
+      bytes: _bytesOf(json),
+      patch: rawPatch is Map
+          ? AbiPatch.fromJson(rawPatch.cast<String, dynamic>())
+          : null,
+    );
+  }
+}
+
+/// A bsdiff delta that rebuilds this release's APK from the installed one.
+///
+/// Published per ABI next to the full APK: a Flutter rebuild only changes a few
+/// MB, so the update the user downloads is ~2 MB instead of ~20 MB. The delta
+/// is only valid from an exact `fromVersionCode`, hence that field.
+class AbiPatch {
+  const AbiPatch({
+    required this.url,
+    required this.sha256,
+    this.bytes = 0,
+    this.fromVersionCode = 0,
+  });
+  final String url;
+  final String sha256;
+  final int bytes;
+  final int fromVersionCode;
+
+  /// A delta can only be applied to the build it was generated from.
+  bool appliesTo(int installedCode) =>
+      url.isNotEmpty && fromVersionCode > 0 && fromVersionCode == installedCode;
+
+  factory AbiPatch.fromJson(Map<String, dynamic> json) => AbiPatch(
         url: json['url']?.toString() ?? '',
         sha256: json['sha256']?.toString() ?? '',
-        versionCode: (json['versionCode'] as num?)?.toInt() ?? 0,
         bytes: _bytesOf(json),
+        fromVersionCode: (json['fromVersionCode'] as num?)?.toInt() ?? 0,
       );
 }
 
@@ -234,6 +274,27 @@ class UpdateInfo {
     return split > 0 ? split : bytes;
   }
 
+  /// Delta published for this device, if any.
+  AbiPatch? get patchForThisDevice => forThisDevice?.patch;
+
+  /// Whether a delta exists AND was generated from the build that is installed.
+  bool patchApplies(int installedCode) =>
+      patchForThisDevice?.appliesTo(installedCode) ?? false;
+
+  /// Bytes the update will really cost on this device: the delta when it
+  /// applies, otherwise the full APK.
+  int bytesFor(int installedCode) {
+    final patch = patchForThisDevice;
+    if (patch != null && patch.appliesTo(installedCode) && patch.bytes > 0) {
+      return patch.bytes;
+    }
+    return downloadBytes;
+  }
+
+  /// `2,1 MB` for a delta, `19,3 MB` for a full APK.
+  String sizeLabelFor(int installedCode) =>
+      Updater.formatBytes(bytesFor(installedCode));
+
   /// `1,2 MB` — the number shown in the popup so a tiny UI-only patch is
   /// obviously a tiny download. Empty when the manifest has no size.
   String get downloadSizeLabel => Updater.formatBytes(downloadBytes);
@@ -280,6 +341,10 @@ class Updater {
   /// Test hook: force the ABI used for manifest lookups.
   @visibleForTesting
   static String? abiOverride;
+
+  /// versionCode of the running build, filled by [check]. The update dialog
+  /// needs it to pick the delta that matches this install.
+  static int installedCode = 0;
 
   /// Android ABI name for this build, matching the keys in `latest.json`.
   /// Releases are split per ABI, so the update download only carries the
@@ -376,6 +441,7 @@ class Updater {
   static Future<UpdateInfo?> check() async {
     final installedName = await installedVersionName();
     final installedCode = await installedVersionCode();
+    Updater.installedCode = installedCode;
 
     UpdateInfo? manifest;
     Object? manifestError;
@@ -502,12 +568,79 @@ class Updater {
   static Future<File> download(
     UpdateInfo info, {
     void Function(double progress)? onProgress,
+    void Function(String stage)? onStage,
   }) async {
     final dir = await getTemporaryDirectory();
     final file = File('${dir.path}/zavedown-update.apk');
+    onStage?.call('Mengunduh APK');
+    await _fetchTo(
+      info.downloadUrl,
+      file,
+      onProgress: onProgress,
+      expectedSha: info.downloadSha,
+    );
+    return file;
+  }
+
+  /// The whole update flow: try the small delta first, fall back to the full
+  /// APK when it cannot be applied (different base build, patcher failure,
+  /// corrupt patch). Returns a complete, verified APK ready to install.
+  static Future<File> fetchUpdate(
+    UpdateInfo info, {
+    void Function(double progress)? onProgress,
+    void Function(String stage)? onStage,
+  }) async {
+    final code = installedCode == 0 ? await installedVersionCode() : installedCode;
+    final patch = info.patchForThisDevice;
+    if (patch != null && patch.appliesTo(code)) {
+      final dir = await getTemporaryDirectory();
+      final patchFile = File('${dir.path}/zavedown-update.bsdiff');
+      final apk = File('${dir.path}/zavedown-update.apk');
+      try {
+        onStage?.call('Mengunduh patch ${Updater.formatBytes(patch.bytes)}');
+        await _fetchTo(
+          patch.url,
+          patchFile,
+          onProgress: onProgress,
+          expectedSha: patch.sha256,
+        );
+
+        final base = await ApkPatch.installedApkPath();
+        if (base == null) throw const PatchError('APK terpasang tidak terbaca');
+
+        onStage?.call('Memasang patch');
+        if (await apk.exists()) await apk.delete();
+        final out = await ApkPatch.apply(
+          base: base,
+          patch: patchFile.path,
+          output: apk.path,
+        );
+        final digest = sha256.convert(await File(out).readAsBytes()).toString();
+        if (info.downloadSha.isNotEmpty &&
+            digest.toLowerCase() != info.downloadSha.toLowerCase()) {
+          await File(out).delete();
+          throw UpdateError('Hasil patch tidak cocok (SHA-256)');
+        }
+        await _quietDelete(patchFile);
+        return File(out);
+      } catch (e) {
+        debugPrint('ZaveDown: update lewat patch gagal -> $e — pakai APK penuh');
+        await _quietDelete(patchFile);
+      }
+    }
+    return download(info, onProgress: onProgress, onStage: onStage);
+  }
+
+  /// Streams [url] into [file], optionally verifying its SHA-256.
+  static Future<void> _fetchTo(
+    String url,
+    File file, {
+    void Function(double progress)? onProgress,
+    String expectedSha = '',
+  }) async {
     if (await file.exists()) await file.delete();
 
-    final req = http.Request('GET', Uri.parse(info.downloadUrl));
+    final req = http.Request('GET', Uri.parse(url));
     req.headers['User-Agent'] = kAppUA;
 
     http.StreamedResponse res;
@@ -523,27 +656,34 @@ class Updater {
     final total = res.contentLength ?? 0;
     final sink = file.openWrite();
     var received = 0;
-    await for (final chunk in res.stream) {
-      sink.add(chunk);
-      received += chunk.length;
-      if (total > 0 && onProgress != null) onProgress(received / total);
+    try {
+      await for (final chunk in res.stream) {
+        sink.add(chunk);
+        received += chunk.length;
+        if (total > 0 && onProgress != null) onProgress(received / total);
+      }
+      await sink.flush();
+    } finally {
+      await sink.close();
     }
-    await sink.flush();
-    await sink.close();
 
     if (received == 0) {
-      await file.delete();
+      await _quietDelete(file);
       throw UpdateError('Unduhan kosong');
     }
-    final expected = info.downloadSha;
-    if (expected.isNotEmpty) {
+    if (expectedSha.isNotEmpty) {
       final digest = sha256.convert(await file.readAsBytes()).toString();
-      if (digest.toLowerCase() != expected.toLowerCase()) {
-        await file.delete();
+      if (digest.toLowerCase() != expectedSha.toLowerCase()) {
+        await _quietDelete(file);
         throw UpdateError('File rusak (SHA-256 tidak cocok)');
       }
     }
-    return file;
+  }
+
+  static Future<void> _quietDelete(File file) async {
+    try {
+      if (await file.exists()) await file.delete();
+    } catch (_) {}
   }
 
   /// Raises Android's package installer for the downloaded APK.

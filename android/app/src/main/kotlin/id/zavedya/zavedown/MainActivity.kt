@@ -13,10 +13,10 @@ import java.io.File
 import java.util.concurrent.Executors
 
 /**
- * Hosts the two media channels: slide -> video encoding (MediaCodec) and
- * video+audio remuxing (MediaMuxer). Both take seconds to a minute, so they
- * never run on the UI thread; every channel result is posted back to the main
- * looper once the file is written.
+ * Hosts the native channels: slide -> video encoding (MediaCodec), video+audio
+ * remuxing (MediaMuxer) and APK delta patching (bsdiff). All of them take
+ * seconds to a minute, so they never run on the UI thread; every result is
+ * posted back to the main looper once the file is written.
  */
 class MainActivity : FlutterActivity() {
 
@@ -74,6 +74,17 @@ class MainActivity : FlutterActivity() {
                             result.error("mux-failed", t.message ?: t.toString(), null)
                         }
                     }
+                }
+            }
+
+        // Delta updates: the Dart side rebuilds the APK (bspatch in pure Dart);
+        // it only needs the path of the APK this build was installed from.
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, UPDATE_CHANNEL)
+            .setMethodCallHandler { call, result ->
+                if (call.method == "baseApk") {
+                    result.success(ApkPatch.installedApk(applicationContext))
+                } else {
+                    result.notImplemented()
                 }
             }
 
@@ -154,6 +165,7 @@ class MainActivity : FlutterActivity() {
         private const val CHANNEL = "id.zavedya.zavedown/slideshow"
         private const val MUX_CHANNEL = "id.zavedya.zavedown/mux"
         private const val PICK_CHANNEL = "id.zavedya.zavedown/picker"
+        private const val UPDATE_CHANNEL = "id.zavedya.zavedown/update"
         private const val REQ_PICK = 4711
     }
 }

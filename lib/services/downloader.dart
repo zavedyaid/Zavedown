@@ -10,14 +10,40 @@ import 'http_client.dart';
 import 'media_mux.dart';
 
 class DownloadProgress {
-  const DownloadProgress(this.received, this.total);
+  const DownloadProgress(this.received, this.total, {this.speed = 0});
   final int received;
   final int total;
 
+  /// Bytes per second, smoothed over the last few chunks. 0 until the first
+  /// measurement lands (the UI then just omits it).
+  final int speed;
+
   double? get fraction => total > 0 ? received / total : null;
+
+  int get percent =>
+      total > 0 ? ((received / total) * 100).clamp(0, 100).round() : 0;
+
+  /// `1,2 MB / 5,4 MB` — the download size the user asked to see, like the APK
+  /// updater shows. Falls back to the bytes received when the server sends no
+  /// content-length.
+  String get sizeLine =>
+      total > 0 ? '$receivedLabel / $totalLabel' : receivedLabel;
+
+  /// `3,1 MB/s`, empty when not measurable yet.
+  String get speedLabel => speed > 0 ? '${_fmt(speed)}/s' : '';
 
   String get receivedLabel => _fmt(received);
   String get totalLabel => total > 0 ? _fmt(total) : '?';
+
+  /// `42%  ·  1,2 MB / 5,4 MB  ·  3,1 MB/s` — one line for a progress card.
+  String get detailLine {
+    final parts = <String>[
+      if (total > 0) '$percent%',
+      sizeLine,
+      if (speedLabel.isNotEmpty) speedLabel,
+    ];
+    return parts.join('  ·  ');
+  }
 
   static String _fmt(int bytes) {
     const units = ['B', 'KB', 'MB', 'GB'];
@@ -169,6 +195,13 @@ class FileDownloader {
     final sink = file.openWrite();
     var received = 0;
     var canceled = false;
+    // Speed meter: chunks arrive in bursts, so average over ~300 ms windows and
+    // smooth the result — the number should read like a connection speed, not
+    // like a per-chunk jitter.
+    final clock = Stopwatch()..start();
+    var speed = 0;
+    var lastBytes = 0;
+    var lastMs = 0;
     try {
       await for (final chunk in response.stream) {
         if (shouldCancel?.call() ?? false) {
@@ -177,7 +210,17 @@ class FileDownloader {
         }
         sink.add(chunk);
         received += chunk.length;
-        onProgress?.call(DownloadProgress(received, total));
+        final ms = clock.elapsedMilliseconds;
+        if (ms - lastMs >= 300) {
+          final dt = ms - lastMs;
+          if (dt > 0) {
+            final instant = ((received - lastBytes) * 1000 / dt).round();
+            speed = speed == 0 ? instant : (speed * 0.6 + instant * 0.4).round();
+          }
+          lastBytes = received;
+          lastMs = ms;
+        }
+        onProgress?.call(DownloadProgress(received, total, speed: speed));
       }
       await sink.flush();
     } finally {

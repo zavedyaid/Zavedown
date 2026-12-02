@@ -109,6 +109,10 @@ class InstagramProvider implements DownloadProvider {
       r'"owner"\s*:\s*\{.{0,400}?"username"\s*:\s*"([^"]+)"',
       dotAll: true,
     ).firstMatch(html)?.group(1) ??
+        RegExp(
+          r'"(?:xdt_shortcode_media|user)"\s*:\s*\{.{0,400}?"username"\s*:\s*"([^"]+)"',
+          dotAll: true,
+        ).firstMatch(html)?.group(1) ??
         RegExp(r'"username"\s*:\s*"([A-Za-z0-9_.]{2,40})"').firstMatch(html)?.group(1);
     final avatar = _jsonString(html, 'profile_pic_url_hd') ??
         _jsonString(html, 'profile_pic_url');
@@ -137,21 +141,86 @@ class InstagramProvider implements DownloadProvider {
     return (value * scale).round();
   }
 
-  /// The embed ships up to a couple of comments inline; use them rather than
-  /// showing nothing when the comments endpoint is blocked.
+  /// The embed ships a couple of comments inline (`edge_media_preview_comment`
+  /// or, in the newer page, `edge_media_to_parent_comment`); use them rather
+  /// than showing nothing when the comments endpoint is blocked.
   static List<MediaComment> _previewComments(String html) {
+    for (final key in const [
+      'edge_media_to_parent_comment',
+      'edge_media_preview_comment',
+    ]) {
+      final start = html.indexOf('"$key"');
+      if (start < 0) continue;
+      final block = _balancedObject(html, start);
+      if (block == null) continue;
+      final out = _commentNodes(block);
+      if (out.isNotEmpty) return out;
+    }
+    return const [];
+  }
+
+  /// Every `{"node":{...}}` inside [block] -> text + the first username found in
+  /// it (the comment's author).
+  static List<MediaComment> _commentNodes(String block) {
     final out = <MediaComment>[];
-    final block = RegExp(r'"edge_media_preview_comment"\s*:\s*\{')
-        .firstMatch(html);
-    if (block == null) return out;
-    final tail = html.substring(block.end - 1);
-    for (final m in RegExp(r'"text"\s*:\s*"((?:[^"\\]|\\.)*)"').allMatches(tail)) {
-      final text = _decode(m.group(1)!);
-      if (text == null) continue;
-      out.add(MediaComment(text: text, author: 'instagram'));
-      if (out.length >= 5) break;
+    final textRe = RegExp(r'"text"\s*:\s*"((?:[^"\\]|\\.)*)"');
+    final userRe = RegExp(r'"username"\s*:\s*"([^"]+)"');
+    for (final node in _nodes(block)) {
+      final textMatch = textRe.firstMatch(node);
+      if (textMatch == null) continue;
+      final text = _decode(textMatch.group(1)!);
+      if (text == null || text.trim().isEmpty) continue;
+      final author = userRe.firstMatch(node)?.group(1) ?? 'instagram';
+      out.add(MediaComment(text: text, author: author));
+      if (out.length >= 6) break;
     }
     return out;
+  }
+
+  static Iterable<String> _nodes(String block) sync* {
+    var cursor = 0;
+    while (true) {
+      final at = block.indexOf('"node"', cursor);
+      if (at < 0) return;
+      final start = block.indexOf('{', at);
+      if (start < 0) return;
+      final node = _balancedObject(block, start);
+      if (node == null) return;
+      yield node;
+      cursor = start + node.length;
+    }
+  }
+
+  /// The JSON object literal starting at [from] (a `{`), braces balanced.
+  /// Naive but enough for the flat objects Instagram embeds in its HTML.
+  static String? _balancedObject(String source, int from) {
+    final open = source.indexOf('{', from);
+    if (open < 0) return null;
+    var depth = 0;
+    var inString = false;
+    var escaped = false;
+    for (var i = open; i < source.length; i++) {
+      final c = source[i];
+      if (inString) {
+        if (escaped) {
+          escaped = false;
+        } else if (c == '\\') {
+          escaped = true;
+        } else if (c == '"') {
+          inString = false;
+        }
+        continue;
+      }
+      if (c == '"') {
+        inString = true;
+      } else if (c == '{') {
+        depth++;
+      } else if (c == '}') {
+        depth--;
+        if (depth == 0) return source.substring(open, i + 1);
+      }
+    }
+    return null;
   }
 
   /// `"key":"<escaped>"` -> decoded value.

@@ -89,6 +89,13 @@ jobs:
             --build-number="${{ steps.ver.outputs.code }}" \
             --dart-define=UPDATE_REPO=${{ github.repository }}
 
+      # bsdiff is only needed to build the update deltas; a missing binary must
+      # not fail the build (the release still ships the full APKs).
+      - name: Install bsdiff
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq bsdiff || echo "bsdiff tidak tersedia"
+
       - name: Stage assets
         run: |
           set -euo pipefail
@@ -158,6 +165,24 @@ jobs:
           }
           EOF
 
+          # Deltas: a Flutter rebuild changes a few MB of a ~20 MB APK, so the
+          # app can rebuild the new APK from the old one + ~2 MB instead of
+          # downloading everything. Skipped (with the full APK still offered)
+          # when bsdiff is missing or the previous release has no APK.
+          PREV_TAG="$(git describe --tags --abbrev=0 'HEAD^' 2>/dev/null || true)"
+          # Only tagged releases publish a manifest, so only they need deltas.
+          if [[ "${GITHUB_REF}" == refs/tags/v* ]] && [ -n "$PREV_TAG" ] \
+              && command -v bsdiff >/dev/null 2>&1; then
+            AAPT2_PATH="$(ls "${ANDROID_HOME:-$ANDROID_SDK_ROOT}"/build-tools/*/aapt2 2>/dev/null | sort -V | tail -1)"
+            python3 scripts/make_deltas.py \
+              --prev "$PREV_TAG" --repo "${{ github.repository }}" --dist dist \
+              --aapt2 "$AAPT2_PATH" > dist/patches.json || echo "{}" > dist/patches.json
+            python3 scripts/merge_patches.py dist/latest.json dist/patches.json
+            rm -f dist/patches.json
+          else
+            echo "delta dilewati (tag: '${GITHUB_REF}', prev: '${PREV_TAG}')"
+          fi
+
           cat dist/latest.json
           ls -lh dist
 
@@ -165,7 +190,9 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: zavedown-apk
-          path: dist/zavedown-*.apk
+          path: |
+            dist/zavedown-*.apk
+            dist/*.bsdiff
 
       - name: Publish release
         if: startsWith(github.ref, 'refs/tags/v')
@@ -176,7 +203,10 @@ jobs:
             ZaveDown ${{ steps.ver.outputs.name }} — downloader all-in-one yang **scrape langsung di HP**.
 
             - Platform: **TikTok, YouTube, Facebook, Twitter/X, Instagram, Pinterest, TeraBox**, plus link media langsung.
-            - **Pencarian di dalam app**: video (TikTok + YouTube), audio (Audius + YouTube), foto (Wikimedia + Openverse).
+            - **Pencarian di dalam app**: video (TikTok + YouTube), audio (Audius + YouTube), foto (Pinterest + Wikimedia + Openverse).
+              Layar cari menyebut sumber mana yang menjawab dan mana yang diblokir, jadi tidak ada "0 hasil" yang misterius.
+            - **Update kecil**: rilis menyertakan delta bsdiff per ABI, jadi update dari versi sebelumnya cuma ±2 MB
+              (patch diterapkan di HP ke APK yang sedang terpasang), bukan 20 MB.
             - **Profil + komentar**: avatar channel, statistik, dan komentar teratas (YouTube & TikTok).
             - **Postingan slide**: **download ZIP** semua foto, atau **render jadi video MP4** langsung di HP.
             - **Video player lengkap**: play/pause, geser timeline, ±10 detik, volume + mute, mode isi layar.
@@ -196,4 +226,5 @@ jobs:
             dist/zavedown-armeabi-v7a.apk
             dist/zavedown-x86_64.apk
             dist/latest.json
+            dist/*.bsdiff
             dist/ZaveDown-*.apk

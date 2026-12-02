@@ -12,13 +12,11 @@ Future<void> main(List<String> args) async {
       if (!_applies(kind, platform)) continue;
       final sw = Stopwatch()..start();
       try {
-        final hits = await search.search(q, kind, platform: platform);
-        final byPlatform = <String, int>{};
-        for (final h in hits) {
-          byPlatform[h.platform] = (byPlatform[h.platform] ?? 0) + 1;
-        }
+        final outcome =
+            await search.searchDetailed(q, kind, platform: platform);
+        final hits = outcome.hits;
         print('OK   [${kind.name}/${platform.name}] ${hits.length} hasil '
-            '${sw.elapsedMilliseconds}ms  $byPlatform');
+            '${sw.elapsedMilliseconds}ms  ${outcome.statusLine}');
         for (final h in hits.take(2)) {
           final link = h.directUrl ?? h.url;
           print('       ${h.platform.padRight(10)} ${h.title} -> '

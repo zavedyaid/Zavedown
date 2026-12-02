@@ -27,39 +27,77 @@ class MediaSearch {
     String query,
     SearchKind kind, {
     SearchPlatform platform = SearchPlatform.all,
+  }) async =>
+      (await searchDetailed(query, kind, platform: platform)).hits;
+
+  /// Same search, but keeps the per-source outcome so the UI can say *why* a
+  /// platform returned nothing (blocked by Cloudflare, timeout, …).
+  Future<SearchOutcome> searchDetailed(
+    String query,
+    SearchKind kind, {
+    SearchPlatform platform = SearchPlatform.all,
   }) async {
     final q = query.trim();
-    if (q.isEmpty) return const [];
-    final sources = <Future<List<SearchHit>>>[];
+    if (q.isEmpty) {
+      return const SearchOutcome(hits: [], sources: []);
+    }
+
+    final jobs = <(String, Future<List<SearchHit>>)>[];
     switch (kind) {
       case SearchKind.video:
-        if (platform.allows('tiktok')) sources.add(_tiktok(q));
-        if (platform.allows('youtube')) sources.add(_youtube(q));
+        if (platform.allows('tiktok')) jobs.add(('tiktok', _tiktok(q)));
+        if (platform.allows('youtube')) jobs.add(('youtube', _youtube(q)));
         if (platform.allows('pinterest')) {
-          sources.add(_pinterest(q, SearchKind.video));
+          jobs.add(('pinterest', _pinterest(q, SearchKind.video)));
         }
       case SearchKind.audio:
-        if (platform.allows('audius')) sources.add(_audius(q));
-        if (platform.allows('youtube')) sources.add(_youtube(q, asAudio: true));
+        if (platform.allows('audius')) jobs.add(('audius', _audius(q)));
+        if (platform.allows('youtube')) {
+          jobs.add(('youtube', _youtube(q, asAudio: true)));
+        }
       case SearchKind.photo:
         if (platform.allows('pinterest')) {
-          sources.add(_pinterest(q, SearchKind.photo));
+          jobs.add(('pinterest', _pinterest(q, SearchKind.photo)));
         }
         if (platform.allows('photo')) {
-          sources.add(_commons(q));
-          sources.add(_openverse(q));
+          jobs.add(('wikimedia', _commons(q)));
+          jobs.add(('openverse', _openverse(q)));
         }
     }
-    if (sources.isEmpty) return const [];
-    return _merge(sources);
+    if (jobs.isEmpty) return const SearchOutcome(hits: [], sources: []);
+
+    final results = await Future.wait(jobs.map((job) async {
+      try {
+        final hits = await job.$2;
+        return SearchSourceResult(source: job.$1, hits: hits);
+      } catch (e) {
+        return SearchSourceResult(
+          source: job.$1,
+          hits: const [],
+          error: _reason(e),
+        );
+      }
+    }));
+
+    return SearchOutcome(
+      hits: [for (final r in results) ...r.hits],
+      sources: results,
+    );
   }
 
-  /// Runs the sources in parallel; one being blocked must not sink the rest.
-  Future<List<SearchHit>> _merge(List<Future<List<SearchHit>>> sources) async {
-    final results = await Future.wait(
-      sources.map((f) => f.catchError((_) => const <SearchHit>[])),
-    );
-    return results.expand((list) => list).toList();
+  /// Short, human explanation for a source that answered with an error.
+  static String _reason(Object error) {
+    if (error is HttpError) {
+      final status = error.status;
+      if (status == 403 || status == 401) return 'diblokir (HTTP $status)';
+      if (status == 429) return 'kena limit (429)';
+      if (status != null) return 'HTTP $status';
+    }
+    final text = error.toString();
+    if (text.contains('SocketException') || text.contains('TimeoutException')) {
+      return 'jaringan lambat';
+    }
+    return text.length > 48 ? '${text.substring(0, 45)}…' : text;
   }
 
   // ------------------------------------------------------------- youtube ---
@@ -93,7 +131,69 @@ class MediaSearch {
 
   /// tikwm sits behind Cloudflare: on some networks (server IPs especially) the
   /// request is challenged, on most phones it goes through. Failure = empty.
+  /// TikTok: tikwm's JSON API first (fast, real thumbnails/counters), then a
+  /// web search for `site:tiktok.com` as a fallback — tikwm sits behind a
+  /// Cloudflare challenge that a non-browser client often cannot pass, and
+  /// without the fallback the whole platform silently returns nothing.
   Future<List<SearchHit>> _tiktok(String q) async {
+    List<SearchHit> hits = const [];
+    try {
+      hits = await _tikwm(q);
+    } catch (_) {
+      // fall through to the web search
+    }
+    if (hits.isNotEmpty) return hits;
+    return _tiktokViaSearch(q);
+  }
+
+  Future<List<SearchHit>> _tiktokViaSearch(String q) async {
+    final query = Uri.encodeQueryComponent('site:tiktok.com/video $q');
+    final engines = <String>[
+      'https://html.duckduckgo.com/html/?q=$query',
+      'https://www.bing.com/search?q=$query&count=30',
+    ];
+    for (final url in engines) {
+      try {
+        final html = await _getText(url);
+        final hits = _tiktokLinks(html);
+        if (hits.isNotEmpty) return hits;
+      } catch (_) {}
+    }
+    return const [];
+  }
+
+  /// Pulls `tiktok.com/@user/video/<id>` links out of a search result page and
+  /// uses the anchor text as the title.
+  static List<SearchHit> _tiktokLinks(String html) {
+    final out = <SearchHit>[];
+    final seen = <String>{};
+    final anchor = RegExp(
+      r'<a[^>]+href="[^"]*?(?:https?://)?(?:www\.)?tiktok\.com/@([A-Za-z0-9_.]+)/video/(\d+)',
+      caseSensitive: false,
+    );
+    for (final m in anchor.allMatches(html)) {
+      final user = m.group(1)!;
+      final id = m.group(2)!;
+      if (!seen.add(id)) continue;
+      final tail = html.substring(m.end, (m.end + 400).clamp(0, html.length));
+      final title = RegExp(r'>([^<>]{4,160})<')
+          .firstMatch(tail)
+          ?.group(1)
+          ?.replaceAll(RegExp(r'&#\d+;|&amp;|&quot;|&#39;'), ' ')
+          .trim();
+      out.add(SearchHit(
+        platform: 'tiktok',
+        kind: SearchKind.video,
+        title: (title == null || title.isEmpty) ? 'TikTok · @$user' : title,
+        url: 'https://www.tiktok.com/@$user/video/$id',
+        author: user,
+      ));
+      if (out.length >= 12) break;
+    }
+    return out;
+  }
+
+  Future<List<SearchHit>> _tikwm(String q) async {
     final json = await _getJson(
       'https://www.tikwm.com/api/feed/search'
       '?keywords=${Uri.encodeQueryComponent(q)}&count=12',

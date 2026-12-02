@@ -221,6 +221,63 @@ void main() {
     ]);
   });
 
+  // A delta only applies to the exact build it was generated from; anything
+  // else must fall back to the full APK instead of producing a corrupt install.
+  test('a delta is used only from the build it was generated from', () {
+    Updater.abiOverride = 'arm64-v8a';
+    final info = UpdateInfo.fromJson(<String, dynamic>{
+      'versionCode': 10805,
+      'versionName': '1.8.5',
+      'apkUrl': 'https://example.test/zavedown.apk',
+      'sha256': 'newapk',
+      'size': 20000000,
+      'abis': {
+        'arm64-v8a': {
+          'url': 'https://example.test/zavedown-arm64-v8a.apk',
+          'sha256': 'newapk-arm64',
+          'versionCode': 12805,
+          'size': 20000000,
+          'patch': {
+            'url': 'https://example.test/zavedown-arm64-v8a.bsdiff',
+            'sha256': 'delta',
+            'size': 2100000,
+            'fromVersionCode': 12804,
+          },
+        },
+      },
+    });
+
+    expect(info.patchApplies(12804), isTrue);
+    expect(info.bytesFor(12804), 2100000);
+    expect(info.sizeLabelFor(12804), '2,0 MB');
+
+    // Older install: no delta for it, so the whole APK is downloaded.
+    expect(info.patchApplies(12803), isFalse);
+    expect(info.bytesFor(12803), 20000000);
+    expect(info.sizeLabelFor(12803), '19,1 MB');
+  });
+
+  test('a manifest without a patch still updates the old way', () {
+    Updater.abiOverride = 'arm64-v8a';
+    final info = UpdateInfo.fromJson(<String, dynamic>{
+      'versionCode': 10805,
+      'versionName': '1.8.5',
+      'apkUrl': 'https://example.test/zavedown.apk',
+      'sha256': 'aaa',
+      'abis': {
+        'arm64-v8a': {
+          'url': 'https://example.test/zavedown-arm64-v8a.apk',
+          'versionCode': 12805,
+          'size': 20000000,
+        },
+      },
+    });
+
+    expect(info.patchForThisDevice, isNull);
+    expect(info.patchApplies(12804), isFalse);
+    expect(info.bytesFor(12804), 20000000);
+  });
+
   // The manifest the v1.8.0 release actually published. Both stuck phones
   // (1.6.0 and 1.7.0) must see the update, on every ABI.
   test('real 1.8.0 manifest upgrades both 1.6.0 and 1.7.0 installs', () {

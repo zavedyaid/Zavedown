@@ -24,8 +24,8 @@ enum SearchPlatform {
   const SearchPlatform(this.label);
   final String label;
 
-  /// Whether a source key (`tiktok`, `youtube`, `pinterest`, `photo`, `audius`)
-  /// is allowed under this filter.
+  /// Whether a source key (`tiktok`, `youtube`, `pinterest`, `photo`,
+  /// `dailymotion`, `audius`) is allowed under this filter.
   bool allows(String key) {
     switch (this) {
       case SearchPlatform.all:
@@ -42,6 +42,50 @@ enum SearchPlatform {
         return key == 'audius';
     }
   }
+
+  /// Chips that make sense for [kind]: asking Pinterest for music, or Audius
+  /// for photos, only produces an empty list and a confused user.
+  static List<SearchPlatform> forKind(SearchKind kind) {
+    switch (kind) {
+      case SearchKind.video:
+        return const [
+          SearchPlatform.all,
+          SearchPlatform.tiktok,
+          SearchPlatform.youtube,
+        ];
+      case SearchKind.audio:
+        return const [SearchPlatform.all, SearchPlatform.audio, SearchPlatform.youtube];
+      case SearchKind.photo:
+        return const [SearchPlatform.all, SearchPlatform.pinterest, SearchPlatform.photo];
+    }
+  }
+}
+
+/// What one source answered: its hits, or why it could not answer.
+///
+/// The app is honest about blocked sources instead of showing a silent 0 —
+/// TikTok (tikwm) and some engines sit behind Cloudflare, which refuses
+/// non-browser clients.
+class SearchSourceResult {
+  const SearchSourceResult({required this.source, required this.hits, this.error});
+  final String source;
+  final List<SearchHit> hits;
+  final String? error;
+
+  bool get ok => error == null;
+}
+
+/// Result of a search: the merged hits plus the per-source outcome.
+class SearchOutcome {
+  const SearchOutcome({required this.hits, required this.sources});
+  final List<SearchHit> hits;
+  final List<SearchSourceResult> sources;
+
+  /// `youtube 20 · dailymotion 12 · tiktok diblokir (HTTP 403)` — one line for
+  /// the search screen so nothing fails silently.
+  String get statusLine => sources
+      .map((s) => s.ok ? '${s.source} ${s.hits.length}' : '${s.source} ${s.error}')
+      .join('  ·  ');
 }
 
 /// One row in the search results. Tapping it either resolves a page URL through

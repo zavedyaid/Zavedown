@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -44,6 +45,9 @@ class _ResultScreenState extends State<ResultScreen> {
   String _slideStatus = '';
   int _selected = 0;
   _Priority _priority = _Priority.high;
+  /// Aspect ratio reported by the video player, so the preview box matches
+  /// the video instead of a fixed frame.
+  double? _videoAspect;
   DateTime? _scheduled;
 
   @override
@@ -314,7 +318,18 @@ class _ResultScreenState extends State<ResultScreen> {
     if (r.slides.isNotEmpty) {
       child = _SlideShow(images: r.slides);
     } else if (r.previewVideo != null) {
-      child = _VideoPreview(url: r.previewVideo!.url, poster: r.thumbnail);
+      // The preview box follows the video's own shape (9:16 reel vs 16:9
+      // landscape) instead of a fixed 16:11 frame with black bars.
+      child = _VideoPreview(
+        url: r.previewVideo!.url,
+        poster: r.thumbnail,
+        onAspect: (a) {
+          if (!mounted) return;
+          final clamped = a.clamp(0.5, 2.4).toDouble();
+          if ((_videoAspect ?? 0) - clamped < 0.01) return;
+          setState(() => _videoAspect = clamped);
+        },
+      );
     } else if (r.animatedThumbnail != null && r.animatedThumbnail!.isNotEmpty) {
       child = Image.network(r.animatedThumbnail!,
           fit: BoxFit.contain, errorBuilder: (_, e, s) => _placeholder(dark));
@@ -331,8 +346,24 @@ class _ResultScreenState extends State<ResultScreen> {
     return NeoCard(
       padding: const EdgeInsets.all(0),
       child: ClipRect(
-        child: AspectRatio(aspectRatio: 16 / 11, child: child),
+        child: r.previewVideo != null
+            ? _sizedPreview(child)
+            : AspectRatio(aspectRatio: 16 / 11, child: child),
       ),
+    );
+  }
+
+  /// Portrait videos (reels, Shorts) at 9:16 would be taller than the screen if
+  /// the width drove the height, so cap the box and keep the real ratio.
+  Widget _sizedPreview(Widget child) {
+    final aspect = _videoAspect ?? 16 / 9;
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final maxH = MediaQuery.sizeOf(context).height * 0.56;
+        final width = constraints.maxWidth;
+        final height = width <= 0 ? maxH : math.min(width / aspect, maxH);
+        return SizedBox(width: double.infinity, height: height, child: child);
+      },
     );
   }
 
@@ -720,6 +751,18 @@ class _ResultScreenState extends State<ResultScreen> {
                 valueColor: AlwaysStoppedAnimation(
                     selected ? Colors.white : ZavColors.accent),
               ),
+              const SizedBox(height: 5),
+              // Same read-out as the APK updater: percent, size, speed.
+              Text(
+                [task.progress!.detailLine, ?task.stage].join('  ·  '),
+                style: TextStyle(
+                  fontFamily: 'DMMono',
+                  fontSize: 9.5,
+                  color: selected
+                      ? Colors.white.withValues(alpha: 0.9)
+                      : (dark ? const Color(0xFFB4B4B8) : ZavColors.mutedFg),
+                ),
+              ),
             ],
             if (task?.status == TaskStatus.done && task?.path != null) ...[
               const SizedBox(height: 10),
@@ -1000,9 +1043,11 @@ class _SlideShowState extends State<_SlideShow> {
 // ----------------------------------------------------------- video preview
 
 class _VideoPreview extends StatefulWidget {
-  const _VideoPreview({required this.url, this.poster});
+  const _VideoPreview({required this.url, this.poster, this.onAspect});
   final String url;
   final String? poster;
+  /// Fired once the player knows the real shape of the video (9:16, 16:9…).
+  final ValueChanged<double>? onAspect;
 
   @override
   State<_VideoPreview> createState() => _VideoPreviewState();
@@ -1039,6 +1084,8 @@ class _VideoPreviewState extends State<_VideoPreview> {
         _vc = vc;
         _ready = true;
       });
+      final aspect = vc.value.aspectRatio;
+      if (aspect > 0) widget.onAspect?.call(aspect);
       await vc.play();
       _armHide();
     } catch (_) {
