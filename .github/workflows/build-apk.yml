@@ -128,7 +128,9 @@ jobs:
           NOTES="$(git log --pretty=format:'%s' "$RANGE" 2>/dev/null \
             | grep -v '^$' | head -8 \
             | python3 -c 'import json,sys; print(json.dumps([l.strip() for l in sys.stdin if l.strip()]))')"
-          [ -z "$NOTES" ] && NOTES="[]"
+          # `[ -z … ] && …` returns 1 when NOTES is non-empty, and `set -e`
+          # would abort the whole release right here — use an if block.
+          if [ -z "$NOTES" ]; then NOTES="[]"; fi
           echo "notes: $NOTES"
 
           cat > dist/latest.json <<EOF
