@@ -1,6 +1,5 @@
 import 'dart:async';
 import 'dart:io';
-import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -347,23 +346,36 @@ class _ResultScreenState extends State<ResultScreen> {
       padding: const EdgeInsets.all(0),
       child: ClipRect(
         child: r.previewVideo != null
-            ? _sizedPreview(child)
+            ? LayoutBuilder(
+                builder: (context, constraints) {
+                  // Kotak preview mengikuti rasio video: 9:16 jadi tinggi,
+                  // 16:9 lebar, 1:1 kotak. Tidak ada bar hitam di kiri/kanan
+                  // atau atas/bawah seperti frame 16:11 tetap sebelumnya.
+                  final aspect = _videoAspect ?? 16 / 9;
+                  final width = constraints.maxWidth;
+                  final natural = width <= 0 ? 0.0 : width / aspect;
+                  final maxH = MediaQuery.sizeOf(context).height * 0.9;
+                  final capped = natural > maxH;
+                  return SizedBox(
+                    width: double.infinity,
+                    height: capped ? maxH : natural,
+                    child: _VideoPreview(
+                      url: r.previewVideo!.url,
+                      headers: r.previewVideo!.headers,
+                      poster: r.thumbnail,
+                      fill: capped,
+                      onAspect: (a) {
+                        if (!mounted) return;
+                        final clamped = a.clamp(0.4, 2.6).toDouble();
+                        if ((_videoAspect ?? 0) - clamped < 0.01) return;
+                        setState(() => _videoAspect = clamped);
+                      },
+                    ),
+                  );
+                },
+              )
             : AspectRatio(aspectRatio: 16 / 11, child: child),
       ),
-    );
-  }
-
-  /// Portrait videos (reels, Shorts) at 9:16 would be taller than the screen if
-  /// the width drove the height, so cap the box and keep the real ratio.
-  Widget _sizedPreview(Widget child) {
-    final aspect = _videoAspect ?? 16 / 9;
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        final maxH = MediaQuery.sizeOf(context).height * 0.56;
-        final width = constraints.maxWidth;
-        final height = width <= 0 ? maxH : math.min(width / aspect, maxH);
-        return SizedBox(width: double.infinity, height: height, child: child);
-      },
     );
   }
 
@@ -1043,9 +1055,24 @@ class _SlideShowState extends State<_SlideShow> {
 // ----------------------------------------------------------- video preview
 
 class _VideoPreview extends StatefulWidget {
-  const _VideoPreview({required this.url, this.poster, this.onAspect});
+  const _VideoPreview({
+    required this.url,
+    this.headers,
+    this.poster,
+    this.fill = false,
+    this.onAspect,
+  });
   final String url;
+
+  /// Referer/User-Agent from the resolver: TikTok's CDN and Pinterest refuse a
+  /// bare player request with 403, which showed as "Preview tidak tersedia".
+  final Map<String, String>? headers;
   final String? poster;
+
+  /// Start in cover mode: the box is smaller than the video's real ratio, so
+  /// contain would leave black bars.
+  final bool fill;
+
   /// Fired once the player knows the real shape of the video (9:16, 16:9…).
   final ValueChanged<double>? onAspect;
 
@@ -1061,7 +1088,7 @@ class _VideoPreviewState extends State<_VideoPreview> {
   double _volume = 1;
   bool _muted = false;
   bool _dragging = false;
-  bool _fill = false;
+  late bool _fill = widget.fill;
 
   /// Controls fade out a few seconds into playback and come back on any tap.
   /// Before this they sat on screen forever, eating a strip of the video.
@@ -1072,7 +1099,10 @@ class _VideoPreviewState extends State<_VideoPreview> {
 
   Future<void> _init() async {
     try {
-      final vc = VideoPlayerController.networkUrl(Uri.parse(widget.url));
+      final vc = VideoPlayerController.networkUrl(
+        Uri.parse(widget.url),
+        httpHeaders: widget.headers ?? const {},
+      );
       await vc.initialize();
       vc.setLooping(false);
       vc.addListener(_onTick);

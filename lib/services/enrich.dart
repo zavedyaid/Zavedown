@@ -67,33 +67,51 @@ class MediaEnricher {
   /// Instagram is resolved by another source first (siputzx), which returns the
   /// media but not who posted it. The captioned embed page carries the account,
   /// the profile picture and a couple of preview comments; the media comments
-  /// endpoint is tried on top and may answer without a login.
+  /// endpoint is tried on top and may answer without a login. When the embed is
+  /// stripped (Instagram serves a login wall to some IPs) the web profile-info
+  /// endpoint is the second chance for the avatar.
   Future<MediaResult> _instagram(MediaResult r) async {
     final code = InstagramProvider.shortcode(r.sourceUrl ?? '');
     if (code == null) return r;
 
     var identity = const EmbedIdentity();
-    try {
-      final res = await getUrl(
-        'https://www.instagram.com/p/$code/embed/captioned/',
-        headers: browserHeaders(referer: 'https://www.instagram.com/'),
-        timeout: _timeout,
-      );
-      if (res.statusCode == 200) {
-        identity = InstagramProvider.parseEmbed(
+    for (final kind in const ['p', 'reel']) {
+      try {
+        final res = await getUrl(
+          'https://www.instagram.com/$kind/$code/embed/captioned/',
+          headers: browserHeaders(referer: 'https://www.instagram.com/'),
+          timeout: _timeout,
+        );
+        if (res.statusCode != 200) continue;
+        final parsed = InstagramProvider.parseEmbed(
           utf8.decode(res.bodyBytes, allowMalformed: true),
         );
-      }
-    } catch (_) {}
+        // Prefer the answer that actually carries an account/avatar; a wall
+        // page parses to an empty identity and would hide the real one.
+        if (parsed.username != null &&
+            (parsed.avatar != null || parsed.comments.isNotEmpty)) {
+          identity = parsed;
+          break;
+        }
+        if (identity.username == null) identity = parsed;
+      } catch (_) {}
+    }
 
     final hasAvatar = r.authorAvatar != null && r.authorAvatar!.isNotEmpty;
     final hasHandle = (r.authorHandle ?? '').isNotEmpty;
+    final username = identity.username ?? _handleOf(r);
+
+    var avatar = hasAvatar ? r.authorAvatar : identity.avatar;
+    if ((avatar == null || avatar.isEmpty) && username != null) {
+      avatar = await _instagramAvatar(username);
+    }
+
     var out = r.copyWith(
       author: r.author ?? identity.username,
       authorHandle: hasHandle
           ? r.authorHandle
           : (identity.username == null ? null : '@${identity.username}'),
-      authorAvatar: hasAvatar ? r.authorAvatar : identity.avatar,
+      authorAvatar: avatar,
     );
 
     if (out.comments.isEmpty) {
@@ -115,6 +133,33 @@ class MediaEnricher {
       );
     }
     return out;
+  }
+
+  /// `@someone` from a resolver that only filled the handle.
+  static String? _handleOf(MediaResult r) {
+    final h = (r.authorHandle ?? '').replaceFirst('@', '').trim();
+    if (h.isNotEmpty && !h.contains(' ')) return h;
+    final a = (r.author ?? '').trim();
+    if (a.startsWith('@')) return a.substring(1);
+    return null;
+  }
+
+  /// Profile picture via the anonymous web_profile_info endpoint (same app id
+  /// the Instagram web client uses). Best-effort: null when IG answers 401.
+  Future<String?> _instagramAvatar(String username) async {
+    final json = await _tryJson(
+      'https://i.instagram.com/api/v1/users/web_profile_info/'
+      '?username=${Uri.encodeQueryComponent(username)}',
+      headers: {
+        ...browserHeaders(referer: 'https://www.instagram.com/$username/'),
+        'x-ig-app-id': '936619743392459',
+        'Accept': '*/*',
+      },
+    );
+    final user = json?['data']?['user'];
+    if (user is! Map) return null;
+    final hd = _text(user['profile_pic_url_hd']) ?? _text(user['profile_pic_url']);
+    return hd;
   }
 
   Future<List<MediaComment>> _instagramComments(String? mediaId) async {

@@ -1,11 +1,16 @@
 package id.zavedya.zavedown
 
+import android.Manifest
 import android.app.Activity
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.Build
+import android.os.Environment
 import android.os.Handler
 import android.os.Looper
 import android.provider.OpenableColumns
+import android.provider.Settings
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
@@ -96,6 +101,81 @@ class MainActivity : FlutterActivity() {
                     result.notImplemented()
                 }
             }
+
+        // Folder simpan publik: /storage/emulated/0/Download/ZaveDown.
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, STORAGE_CHANNEL)
+            .setMethodCallHandler { call, result ->
+                when (call.method) {
+                    "downloadsDir" -> downloadsDir(call.argument<Boolean>("prompt") ?: false, result)
+                    "openAllFilesSettings" -> {
+                        openAllFilesSettings()
+                        result.success(true)
+                    }
+                    else -> result.notImplemented()
+                }
+            }
+    }
+
+    /**
+     * Returns the absolute path of Download/ZaveDown, asking for the permission
+     * that makes it writable. Android 11+ needs "all files access"; older
+     * versions just need WRITE_EXTERNAL_STORAGE.
+     *
+     * The app calls this again after the user comes back from Settings, so a
+     * permission error is a prompt, not a dead end.
+     */
+    private fun downloadsDir(prompt: Boolean, result: MethodChannel.Result) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            if (!Environment.isExternalStorageManager()) {
+                if (prompt) openAllFilesSettings()
+                result.error("permission", "Izinkan akses semua file", null)
+                return
+            }
+        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            if (checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE) !=
+                PackageManager.PERMISSION_GRANTED
+            ) {
+                if (prompt) {
+                    requestPermissions(
+                        arrayOf(Manifest.permission.WRITE_EXTERNAL_STORAGE),
+                        REQ_STORAGE,
+                    )
+                }
+                result.error("permission", "Izinkan penyimpanan", null)
+                return
+            }
+        }
+        try {
+            val dir = File(
+                Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS),
+                "ZaveDown",
+            )
+            if (!dir.exists() && !dir.mkdirs()) {
+                result.error("mkdir", "Tidak bisa membuat ${dir.absolutePath}", null)
+                return
+            }
+            result.success(dir.absolutePath)
+        } catch (t: Throwable) {
+            result.error("storage", t.message ?: t.toString(), null)
+        }
+    }
+
+    private fun openAllFilesSettings() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return
+        try {
+            startActivity(
+                Intent(
+                    Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
+                    Uri.parse("package:$packageName"),
+                ),
+            )
+        } catch (_: Throwable) {
+            try {
+                startActivity(Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION))
+            } catch (_: Throwable) {
+                // No settings screen: the Dart side falls back to app storage.
+            }
+        }
     }
 
     override fun onDestroy() {
@@ -166,7 +246,9 @@ class MainActivity : FlutterActivity() {
         private const val MUX_CHANNEL = "id.zavedya.zavedown/mux"
         private const val PICK_CHANNEL = "id.zavedya.zavedown/picker"
         private const val UPDATE_CHANNEL = "id.zavedya.zavedown/update"
+        private const val STORAGE_CHANNEL = "id.zavedya.zavedown/storage"
         private const val REQ_PICK = 4711
+        private const val REQ_STORAGE = 4712
     }
 }
 

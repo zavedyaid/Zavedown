@@ -1,0 +1,300 @@
+<!doctype html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Status HD — ZaveDown</title>
+<meta name="theme-color" content="#f02719">
+<style>
+  :root {
+    --ink: #0d0d0d;
+    --paper: #f6f4ef;
+    --card: #ffffff;
+    --accent: #f02719;
+    --muted: #6b6b6b;
+  }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  body {
+    margin: 0;
+    background: var(--paper);
+    color: var(--ink);
+    font-family: ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
+    padding: 16px 14px 40px;
+    background-image: radial-gradient(rgba(0,0,0,.07) 1px, transparent 1px);
+    background-size: 22px 22px;
+  }
+  .wrap { max-width: 520px; margin: 0 auto; }
+  header { display: flex; align-items: center; gap: 10px; margin-bottom: 14px; }
+  .mark {
+    width: 42px; height: 42px; background: var(--accent); color: #fff;
+    border: 2px solid var(--ink); display: grid; place-items: center;
+    font-family: Impact, "Arial Black", sans-serif; font-size: 15px; letter-spacing: .5px;
+    box-shadow: 4px 4px 0 var(--ink);
+  }
+  h1 {
+    font-family: Impact, "Arial Black", sans-serif;
+    font-size: 26px; letter-spacing: .6px; margin: 0; line-height: 1;
+  }
+  .sub { color: var(--muted); font-size: 10.5px; line-height: 1.6; margin-top: 4px; }
+  .card {
+    background: var(--card); border: 2px solid var(--ink);
+    box-shadow: 5px 5px 0 var(--ink); padding: 14px; margin-top: 16px;
+  }
+  .card h2 {
+    font-family: Impact, "Arial Black", sans-serif; font-size: 15px;
+    letter-spacing: .5px; margin: 0 0 8px;
+  }
+  label { font-size: 10px; letter-spacing: .6px; color: var(--muted); }
+  input {
+    width: 100%; margin-top: 6px; padding: 12px;
+    border: 2px solid var(--ink); background: var(--paper);
+    font-family: inherit; font-size: 18px; letter-spacing: 4px; text-transform: uppercase;
+    outline: none;
+  }
+  input:focus { box-shadow: inset 0 0 0 2px var(--accent); }
+  button {
+    font-family: inherit; font-weight: 700; letter-spacing: .5px;
+    border: 2px solid var(--ink); background: var(--card); color: var(--ink);
+    padding: 12px 14px; font-size: 12px; box-shadow: 4px 4px 0 var(--ink);
+    cursor: pointer; transition: transform .06s ease, box-shadow .06s ease;
+  }
+  button:active { transform: translate(3px,3px); box-shadow: 1px 1px 0 var(--ink); }
+  button:disabled { opacity: .45; box-shadow: 4px 4px 0 var(--ink); transform: none; cursor: default; }
+  button.primary { background: var(--accent); color: #fff; }
+  button.block { width: 100%; }
+  .row { display: flex; gap: 8px; margin-top: 12px; }
+  .row > * { flex: 1; }
+  video { width: 100%; background: #000; border: 2px solid var(--ink); display: block; }
+  .meta { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+  .tag {
+    font-size: 9.5px; letter-spacing: .4px; padding: 3px 7px;
+    border: 1.5px solid var(--ink); background: var(--paper);
+  }
+  .tag.hot { background: var(--accent); color: #fff; border-color: var(--accent); }
+  .bar { height: 14px; border: 2px solid var(--ink); background: var(--paper); margin-top: 12px; }
+  .bar > div { height: 100%; width: 0; background: var(--accent); transition: width .35s ease; }
+  .status { font-size: 11px; margin-top: 8px; line-height: 1.5; }
+  .status.err { color: var(--accent); font-weight: 700; }
+  ol { margin: 8px 0 0; padding-left: 20px; }
+  ol li { font-size: 11px; line-height: 1.65; margin-bottom: 8px; }
+  ol b { background: #ffe9a8; padding: 0 3px; }
+  .hint { font-size: 10px; color: var(--muted); line-height: 1.6; margin-top: 10px; }
+  .hidden { display: none !important; }
+  footer { margin-top: 22px; font-size: 9.5px; color: var(--muted); text-align: center; line-height: 1.6; }
+  @media (prefers-color-scheme: dark) {
+    :root { --paper:#111; --card:#1b1b1b; --ink:#f2f2f2; --muted:#9a9a9a; }
+    body { background-image: radial-gradient(rgba(255,255,255,.06) 1px, transparent 1px); }
+    input { background:#111; color:#fff; }
+    .tag { background:#111; }
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div class="mark">HD</div>
+    <div>
+      <h1>STATUS HD</h1>
+      <div class="sub">Video dinaikkan ke 1080p/720p 60fps — hasil dikirim balik lewat bot WhatsApp.</div>
+    </div>
+  </header>
+
+  <div class="card" id="codeCard">
+    <h2>MASUKKAN KODE</h2>
+    <label>Kode dari bot (.statushd)</label>
+    <input id="code" inputmode="text" autocomplete="off" placeholder="A1B2C3">
+    <button class="primary block" id="openBtn" style="margin-top:12px">Buka video</button>
+    <div class="hint">Belum punya kode? Upload videonya di app <b>ZaveDown</b> →
+      menu <b>Status HD</b>; kodenya muncul di sana. Bisa juga kirim video ke bot
+      dengan caption <b>.statushd</b>.</div>
+  </div>
+
+  <div class="card hidden" id="sessionCard">
+    <h2 id="title">VIDEO</h2>
+    <video id="player" controls playsinline preload="metadata"></video>
+    <div class="meta" id="meta"></div>
+
+    <div id="pickBox">
+      <h2 style="margin-top:14px">PILIH KUALITAS</h2>
+      <div class="row">
+        <button id="btn1080" class="primary">1080p 60fps</button>
+        <button id="btn720">720p 60fps</button>
+      </div>
+      <div class="hint">Upscale 2× (lanczos + hqdn3d + unsharp). Semakin tinggi kualitas, semakin lama render.</div>
+    </div>
+
+    <div id="progressBox" class="hidden">
+      <div class="bar"><div id="barFill"></div></div>
+      <div class="status" id="statusText">Bot lagi proses…</div>
+    </div>
+
+    <div id="doneBox" class="hidden">
+      <h2 style="margin-top:14px">SELESAI</h2>
+      <video id="result" controls playsinline preload="metadata"></video>
+      <div class="row">
+        <button id="waBtn" class="primary">Kirim ke WhatsApp</button>
+        <button id="dlBtn">Download</button>
+      </div>
+      <div class="hint">Tombol WhatsApp membuka chat bot dengan kode sudah terisi — tinggal tekan kirim.</div>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2>BIAR TIDAK KEKOMPRES</h2>
+    <ol>
+      <li>Tekan <b>Kirim ke WhatsApp</b>, lalu kirim pesan yang sudah terisi ke bot. Bot membalas videonya.</li>
+      <li>Di WhatsApp: <b>Setelan → Penyimpanan dan data → Kualitas unggahan media → HD</b>. Ini wajib, kalau tidak WhatsApp menurunkan kualitas.</li>
+      <li>Jangan tambah <b>stiker, teks, emoji, atau filter</b> di videonya — semua itu memaksa WhatsApp re-encode.</li>
+      <li>Jangan upload ulang dari galeri. Dari chat, <b>tekan lama video → Teruskan → Status</b>.</li>
+      <li>Status video dibatasi <b>±60 detik</b>; kalau lebih, potong dulu sebelum kirim ke bot.</li>
+    </ol>
+  </div>
+
+  <footer>ZaveDown × Rikka-MD · render di server, tanpa aplikasi tambahan.</footer>
+</div>
+
+<script>
+(function () {
+  const $ = (id) => document.getElementById(id);
+  const state = { code: '', session: null, timer: null, wa: '' };
+
+  const fmtBytes = (b) => {
+    if (!b) return '?';
+    if (b >= 1073741824) return (b / 1073741824).toFixed(2) + ' GB';
+    if (b >= 1048576) return (b / 1048576).toFixed(1) + ' MB';
+    return (b / 1024).toFixed(0) + ' KB';
+  };
+  const fmtDur = (s) => {
+    s = Math.max(0, Math.round(s || 0));
+    const m = Math.floor(s / 60);
+    return m + ':' + String(s % 60).padStart(2, '0');
+  };
+
+  function setStatus(text, error) {
+    $('statusText').textContent = text;
+    $('statusText').className = 'status' + (error ? ' err' : '');
+  }
+
+  function show(id, on) { $(id).classList.toggle('hidden', !on); }
+
+  async function api(path, options) {
+    const res = await fetch(path, options);
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.error || ('HTTP ' + res.status));
+    return data;
+  }
+
+  function renderMeta(s) {
+    const tags = [];
+    tags.push(s.width + '×' + s.height);
+    if (s.duration) tags.push(fmtDur(s.duration));
+    tags.push(fmtBytes(s.size));
+    if (s.audio) tags.push('audio');
+    $('meta').innerHTML = tags.map((t, i) =>
+      '<span class="tag' + (i === 0 ? ' hot' : '') + '">' + t + '</span>').join('');
+  }
+
+  function buildWa(code) {
+    return 'https://wa.me/' + state.wa + '?text=' +
+      encodeURIComponent('.statushd ' + code);
+  }
+
+  function done(job) {
+    show('pickBox', false);
+    show('progressBox', false);
+    show('doneBox', true);
+    $('result').src = job.result + '&t=' + Date.now();
+    $('dlBtn').onclick = () => { window.location.href = job.result + '&download=1'; };
+  }
+
+  function poll() {
+    clearTimeout(state.timer);
+    const tick = async () => {
+      try {
+        const job = await api('/statushd/api/status?code=' + encodeURIComponent(state.code));
+        if (job.state === 'done' && job.result) return done(job);
+        if (job.state === 'error') {
+          show('progressBox', true);
+          setStatus('Render gagal: ' + (job.error || 'tidak diketahui') + ' — coba kualitas lain.', true);
+          $('barFill').style.width = '0%';
+          return;
+        }
+        show('progressBox', true);
+        $('barFill').style.width = (job.percent || 0) + '%';
+        setStatus(job.state === 'queued'
+          ? 'Antrian render — sebentar lagi…'
+          : 'Bot lagi proses… ' + (job.percent || 0) + '%');
+        state.timer = setTimeout(tick, 1500);
+      } catch (e) {
+        setStatus(String(e.message || e), true);
+        state.timer = setTimeout(tick, 3000);
+      }
+    };
+    tick();
+  }
+
+  async function open(code) {
+    code = String(code || '').trim().toUpperCase();
+    if (!/^[A-Z0-9]{4,10}$/.test(code)) {
+      $('code').focus();
+      return;
+    }
+    state.code = code;
+    try {
+      const s = await api('/statushd/api/session?code=' + encodeURIComponent(code));
+      state.session = s;
+      state.wa = s.wa;
+      localStorage.setItem('statushd:last', code);
+      show('codeCard', false);
+      show('sessionCard', true);
+      $('title').textContent = (s.title || 'VIDEO').toUpperCase();
+      $('player').src = '/statushd/api/source?code=' + encodeURIComponent(code);
+      renderMeta(s);
+      $('waBtn').onclick = () => window.open(buildWa(code), '_blank');
+
+      if (s.job && s.job.state === 'done' && s.result) return done({ ...s.job, result: s.result });
+      if (s.job && (s.job.state === 'rendering' || s.job.state === 'queued')) {
+        show('pickBox', false);
+        return poll();
+      }
+      show('pickBox', true);
+    } catch (e) {
+      alert(e.message || String(e));
+    }
+  }
+
+  async function start(quality) {
+    try {
+      show('pickBox', false);
+      show('doneBox', false);
+      show('progressBox', true);
+      $('barFill').style.width = '0%';
+      setStatus('Menyerahkan ke bot…');
+      await api('/statushd/api/render', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ code: state.code, quality })
+      });
+      poll();
+    } catch (e) {
+      show('pickBox', true);
+      show('progressBox', true);
+      setStatus(String(e.message || e), true);
+    }
+  }
+
+  $('openBtn').onclick = () => open($('code').value);
+  $('code').addEventListener('keydown', (e) => { if (e.key === 'Enter') open($('code').value); });
+  $('btn1080').onclick = () => start('1080p60');
+  $('btn720').onclick = () => start('720p60');
+
+  const fromUrl = new URLSearchParams(location.search).get('code');
+  const saved = fromUrl || localStorage.getItem('statushd:last');
+  if (saved) {
+    $('code').value = String(saved).toUpperCase();
+    if (fromUrl) open(saved);
+  }
+})();
+</script>
+</body>
+</html>

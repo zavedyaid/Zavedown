@@ -8,6 +8,7 @@ import 'package:path_provider/path_provider.dart';
 import '../models/media.dart';
 import 'http_client.dart';
 import 'media_mux.dart';
+import 'storage.dart';
 
 class DownloadProgress {
   const DownloadProgress(this.received, this.total, {this.speed = 0});
@@ -57,8 +58,11 @@ class DownloadProgress {
   }
 }
 
-/// Saves a resolved stream to disk. Files land in a public-ish folder
-/// (Android/data/<pkg>/files/ZaveDown) so no storage permission is required.
+/// Saves a resolved stream to disk. Files land in the public Downloads folder
+/// (`/storage/emulated/0/Download/ZaveDown`) so they show up in the phone's
+/// file manager and survive an uninstall. When the storage permission has not
+/// been granted yet the app falls back to its private folder, so a download
+/// never fails just because of the permission prompt.
 ///
 /// A video-only stream ([DownloadOption.needsMux]) is downloaded twice — video
 /// and audio — and remuxed on-device (MediaMuxer, no re-encode), because the
@@ -66,7 +70,19 @@ class DownloadProgress {
 class FileDownloader {
   FileDownloader();
 
+  /// True when the last file landed in the public Downloads folder.
+  static bool lastWasPublic = false;
+
   Future<Directory> _targetDir() async {
+    // Prompt izin sekali; kalau ditolak, file tetap tersimpan di folder app.
+    final public = await PublicStorage.downloadsDir(
+      prompt: !PublicStorage.permissionAsked,
+    );
+    if (public != null) {
+      lastWasPublic = true;
+      return public;
+    }
+    lastWasPublic = false;
     Directory? dir;
     try {
       dir = await getExternalStorageDirectory();

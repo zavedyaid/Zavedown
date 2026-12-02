@@ -27,6 +27,7 @@ const fsp = require('node:fs/promises');
 const path = require('node:path');
 const { Readable } = require('node:stream');
 const { pipeline } = require('node:stream/promises');
+const statushd = require('./statushd');
 
 const PORT = Number(process.env.PORT || 3500);
 const HOST = process.env.HOST || '127.0.0.1';
@@ -306,6 +307,10 @@ async function sendStatic(res, relPath) {
 async function handle(req, res) {
   const url = new URL(req.url, SELF);
   const method = req.method || 'GET';
+
+  // Status HD (upload → render → kode buat bot) punya route + method sendiri
+  // (POST body besar), jadi dicek sebelum filter GET/HEAD di bawah.
+  if (await statushd.handle(req, res, url)) return;
 
   if (method !== 'GET' && method !== 'HEAD') {
     res.writeHead(405, { Allow: 'GET, HEAD' }).end();

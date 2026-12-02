@@ -13,6 +13,9 @@ Environment=REPO=zavedyaid/zavedown
 Environment=SELF=https://zavedown.zavedya.id
 Environment=CACHE_DIR=/var/lib/zavedown-web/cache
 Environment=ASSETS_DIR=/root/zavedown/assets
+# Spool Status HD dipakai bareng bot WhatsApp (/root/bot).
+Environment=STATUSDH_DIR=/root/bot/data/statushd
+Environment=STATUSDH_MAX_BYTES=94371840
 ExecStart=/usr/bin/node index.js
 Restart=always
 RestartSec=2

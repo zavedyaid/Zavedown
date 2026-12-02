@@ -37,14 +37,22 @@ Digenerate oleh `tool/gen_icon.py`.
 ## Fitur
 
 - **Cari di dalam app** — ketik kata kunci, pilih tab Video / Foto / Audio.
-  TikTok dicari lewat **pencarian TikTok di dalam app** (WebView halaman
-  tiktok.com): hasilnya asli dari TikTok, dan ketuk video mana pun → link-nya
-  langsung masuk mesin unduh. Video lain dari YouTube (Invidious), audio dari
-  Audius + YouTube, foto dari Pinterest, Wikimedia Commons, dan Openverse
-  (lisensi ikut ditampilkan). Instagram & Facebook belum punya pencarian tanpa
-  login — link-nya tetap didukung.
-- **Video player lengkap** — play/pause (tap video atau tombol), geser timeline,
-  maju/mundur 10 detik, slider volume + mute, dan mode isi layar.
+  TikTok dicari **tanpa WebView**: hasil dari tikwm + tautan mesin pencari yang
+  dilengkapi judul/cover lewat oEmbed, jadi ketuk hasil → langsung unduh, tidak
+  pernah dilempar ke web TikTok yang menyuruh install app. Video lain dari
+  YouTube (Invidious) dan Pinterest (pin video), audio dari Audius + YouTube,
+  foto dari Pinterest, Wikimedia Commons, dan Openverse (lisensi ikut
+  ditampilkan). Instagram & Facebook belum punya pencarian tanpa login —
+  link-nya tetap didukung.
+- **Simpan ke folder publik** — hasil unduhan masuk
+  `/storage/emulated/0/Download/ZaveDown`, bukan `Android/data/...`, jadi
+  kelihatan di pengelola file dan tidak hilang walau app di-uninstall. Izin
+  "akses semua file" diminta sekali (tombolnya juga ada di Pengaturan), dan
+  kalau ditolak app tetap menyimpan di folder privat.
+- **Video player lengkap** — kotak preview otomatis mengikuti rasio videonya
+  (9:16 portrait, 16:9 landscape, 1:1), play/pause (tap video atau tombol),
+  geser timeline, maju/mundur 10 detik, slider volume + mute, dan mode isi
+  layar.
 - **Postingan slide** — semua foto disimpan sebagai **ZIP** (plus `caption.txt`),
   atau dirender jadi **video MP4** di HP (MediaCodec, tanpa ffmpeg), durasi per
   foto diatur di Pengaturan.
@@ -52,15 +60,20 @@ Digenerate oleh `tool/gen_icon.py`.
   thumbnail). TeraBox sekarang menolak unduhan anonim, jadi download butuh
   cookie akun (`ndus`) yang ditempel di Pengaturan; tanpa itu app menjelaskan
   alasannya alih-alih gagal diam-diam.
-- **Status HD** — upload video di app, pilih 1080p 60fps / 720p 60fps, server
-  panel yang render (ffmpeg), lalu bot WhatsApp mengirim hasilnya balik ke chat
-  lengkap dengan langkah biar status tidak kekompres.
+- **Status HD** — upload video di app, cek dulu preview-nya, pilih 1080p 60fps
+  / 720p 60fps, lalu lihat angka persen render yang bergerak di bawah video.
+  Render jalan di server ZaveDown sendiri (`zavedown.zavedya.id/statushd`,
+  ffmpeg), dan tombol **Kirim kode ke bot** membuka chat WhatsApp dengan
+  `.statushd <KODE>` sudah terisi — bot membalas videonya plus langkah biar
+  status tidak kekompres.
 - **Link media langsung** — URL `.mp4/.mp3/.jpg` dari host apa pun tetap bisa
   diunduh.
 - **Preview lengkap** — begitu link berhasil, tampil cover / video (tap to
   play), slideshow foto yang bisa di-slide, caption + tombol *Salin Caption*,
-  kartu author (foto profil + username), statistik (Views / Likes / Comments /
-  Shares), dan **3 komentar teratas** beserta foto profil & jumlah like.
+  kartu author (foto profil + username — termasuk **foto profil Instagram**
+  lewat embed / web profile info), statistik (Views / Likes / Comments /
+  Shares), dan **komentar teratas** beserta foto profil & jumlah like
+  (Instagram ikut, dari embed + endpoint komentar publik).
 - **Pilih format & kualitas** — Video HD tanpa watermark, Video Standard
   (watermarked), atau Audio MP3. Pilih salah satu, tekan Download.
 - **Download priority** — Low / Medium / High.

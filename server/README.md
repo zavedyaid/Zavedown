@@ -10,6 +10,15 @@ belakang nginx. Isinya:
 | `GET /apk/<abi>` | APK penuh (`arm64-v8a`, `armeabi-v7a`, `x86_64`, atau `zavedown.apk`), di-stream |
 | `GET /patch/<file>.bsdiff` | delta update, di-stream |
 | `GET /healthz` | `{"ok":true,"version":"1.8.8"}` |
+| `GET /statushd` | halaman Status HD (preview + progress render) |
+| `POST /statushd/api/upload` | upload video mentah, body = file (≤90 MB), balas kode |
+| `POST /statushd/api/render` | `{code, quality}` → antre render 1080p60/720p60 |
+| `GET /statushd/api/status` | progress + hasil render |
+| `GET /statushd/api/source` / `result` | stream video asli / hasil (Range) |
+
+Status HD memakai spool yang sama dengan bot WhatsApp
+(`/root/bot/data/statushd/<KODE>/`), jadi `.statushd <KODE>` di chat langsung
+mengirim hasil render. Batas 90 MB karena Cloudflare menolak body >100 MB.
 
 APK **tetap** dipublikasikan di release GitHub (public) — server ini hanya
 mencerminkan `latest.json` dan menyajikan file-nya dari cache lokal, supaya

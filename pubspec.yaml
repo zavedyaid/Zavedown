@@ -1,7 +1,7 @@
 name: zavedown
 description: "ZaveDown - downloader all-in-one, resolusi langsung di HP."
 publish_to: 'none'
-version: 1.8.9+10809
+version: 1.9.0+10900
 
 environment:
   sdk: ^3.14.0
@@ -21,7 +21,6 @@ dependencies:
   video_player: ^2.9.2
   archive: ^3.6.1
   url_launcher: ^6.3.1
-  webview_flutter: ^4.14.1
 
 dev_dependencies:
   integration_test:

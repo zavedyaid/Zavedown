@@ -8,6 +8,7 @@ import 'package:path_provider/path_provider.dart';
 
 import '../models/media.dart';
 import 'http_client.dart';
+import 'storage.dart';
 
 /// Turns a photo/slide post into something you can keep: a ZIP of the images or
 /// a plain MP4 slideshow.
@@ -96,6 +97,8 @@ class SlideBundle {
   }
 
   Future<Directory> _outputDir() async {
+    final public = await PublicStorage.downloadsDir();
+    if (public != null) return public;
     Directory? dir;
     try {
       dir = await getExternalStorageDirectory();

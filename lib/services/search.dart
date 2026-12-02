@@ -131,11 +131,11 @@ class MediaSearch {
 
   // --------------------------------------------------------------- tikwm ---
 
-  /// TikTok: tikwm's JSON API (fast, real thumbnails/counters) then a web
-  /// search for `site:tiktok.com/video`. tikwm sits behind Cloudflare, which
-  /// challenges some networks (datacenter IPs, shared CGNAT); the web search
-  /// keeps the platform usable there. When both answer with nothing the tikwm
-  /// error is propagated so the screen says *why* instead of a silent 0.
+  /// TikTok: tikwm's JSON API (fast, real thumbnails/counters) lalu tautan
+  /// `site:tiktok.com/video` dari mesin pencari. Tidak ada WebView: hasil
+  /// keduanya ditampilkan langsung di app, dan tautan mentah dilengkapi judul +
+  /// cover lewat oEmbed supaya kartunya tidak kosong. Kalau dua-duanya kosong,
+  /// error tikwm diteruskan biar layar bilang kenapa, bukan 0 senyap.
   Future<List<SearchHit>> _tiktok(String q) async {
     Object? tikwmError;
     try {
@@ -164,10 +164,45 @@ class MediaSearch {
       try {
         final html = await _getText(url);
         final hits = tiktokLinks(html);
-        if (hits.isNotEmpty) return hits;
+        if (hits.isNotEmpty) return await _withOEmbed(hits);
       } catch (_) {}
     }
     return const [];
+  }
+
+  /// A search-engine hit only knows the URL. TikTok's public oEmbed endpoint
+  /// answers a post's title, author and cover without a login, so filling the
+  /// cards costs one small JSON request each (capped, failures ignored).
+  Future<List<SearchHit>> _withOEmbed(List<SearchHit> hits) async {
+    final limited = hits.take(8).toList();
+    final enriched = await Future.wait(limited.map((hit) async {
+      try {
+        final res = await getUrl(
+          'https://www.tiktok.com/oembed?url=${Uri.encodeQueryComponent(hit.url)}',
+          headers: browserHeaders(extra: {'Accept': 'application/json'}),
+          timeout: const Duration(seconds: 9),
+        );
+        if (res.statusCode != 200) return hit;
+        final json = jsonDecode(utf8.decode(res.bodyBytes, allowMalformed: true));
+        if (json is! Map) return hit;
+        final title = (json['title'] ?? '').toString().trim();
+        final author = (json['author_name'] ?? '').toString().trim();
+        final cover = (json['thumbnail_url'] ?? '').toString();
+        return SearchHit(
+          platform: hit.platform,
+          kind: hit.kind,
+          title: title.isEmpty ? hit.title : title,
+          url: hit.url,
+          author: author.isEmpty ? hit.author : author,
+          thumb: cover.isEmpty ? hit.thumb : cover,
+          duration: hit.duration,
+          views: hit.views,
+        );
+      } catch (_) {
+        return hit;
+      }
+    }));
+    return [...enriched, ...hits.skip(limited.length)];
   }
 
   static final _tiktokUrl = RegExp(

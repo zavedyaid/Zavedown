@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:url_launcher/url_launcher.dart';
+import 'package:video_player/video_player.dart';
 
 import '../core/theme.dart';
 import '../core/ui.dart';
@@ -14,9 +15,10 @@ import '../services/video_picker.dart';
 /// Status HD — upload the video here, pick 1080p/720p 60fps, and the WhatsApp
 /// bot sends the finished file back to the chat.
 ///
-/// The render itself runs on the panel (am.zavedya.id/statushd, ffmpeg); this
-/// screen is the upload + quality picker + progress, plus the anti-compression
-/// checklist that decides whether the status still looks HD after WhatsApp.
+/// The render itself runs on ZaveDown's own web server
+/// (zavedown.zavedya.id/statushd, ffmpeg); this screen is the upload + quality
+/// picker + progress, plus the anti-compression checklist that decides whether
+/// the status still looks HD after WhatsApp. The bot sends the finished file.
 class StatusHdScreen extends StatefulWidget {
   const StatusHdScreen({super.key});
 
@@ -26,7 +28,8 @@ class StatusHdScreen extends StatefulWidget {
 
 class _StatusHdScreenState extends State<StatusHdScreen> {
   static const _hd = StatusHd();
-  static const _maxBytes = 200 * 1024 * 1024;
+  // Cloudflare menolak body > 100 MB, jadi batas upload dijaga di bawahnya.
+  static const _maxBytes = 90 * 1024 * 1024;
 
   File? _file;
   String _fileName = '';
@@ -217,6 +220,12 @@ class _StatusHdScreenState extends State<StatusHdScreen> {
                                 height: 1.55,
                                 color: sub),
                           ),
+                          // Cek videonya dulu: preview lokal ikut rasio asli
+                          // (portrait/landscape/1:1), bukan kotak 16:9 tetap.
+                          if (_file != null) ...[
+                            const SizedBox(height: 12),
+                            _VideoPreviewCard(file: _file!),
+                          ],
                           const SizedBox(height: 12),
                           if (session == null) ...[
                             NeoButton(
@@ -304,6 +313,28 @@ class _StatusHdScreenState extends State<StatusHdScreen> {
                                   fontSize: 9.5,
                                   color: sub),
                             ),
+                            const SizedBox(height: 10),
+                            // Tombol ini selalu ada: kirim kode ke bot untuk
+                            // minta videonya (bot bilang "masih render" kalau
+                            // belum selesai).
+                            NeoButton(
+                              label: 'Kirim kode ke bot',
+                              icon: Icons.chat_bubble_outline,
+                              filled: job?.isDone == true,
+                              expand: true,
+                              onTap: () =>
+                                  _open(Uri.parse(_hd.whatsappLink(session.code))),
+                            ),
+                            const SizedBox(height: 4),
+                            Text(
+                              'Chat bot terbuka dengan ".statushd ${session.code}" '
+                              'sudah terisi — tekan kirim.',
+                              style: TextStyle(
+                                  fontFamily: 'DMMono',
+                                  fontSize: 9.5,
+                                  height: 1.5,
+                                  color: sub),
+                            ),
                             const SizedBox(height: 12),
                             if (job == null || job.isError) ...[
                               Row(
@@ -338,29 +369,27 @@ class _StatusHdScreenState extends State<StatusHdScreen> {
                               ),
                             ],
                             if (job != null && (job.isRunning || job.isError)) ...[
-                              ClipRRect(
-                                child: LinearProgressIndicator(
-                                  value: job.isError
-                                      ? 0
-                                      : (job.percent == 0 ? null : job.percent / 100),
-                                  minHeight: 12,
-                                  backgroundColor:
-                                      dark ? ZavColors.darkMuted : ZavColors.muted,
-                                  color: job.isError ? ZavColors.accent : ZavColors.accent,
+                              if (job.isError) ...[
+                                ClipRRect(
+                                  child: LinearProgressIndicator(
+                                    value: 0,
+                                    minHeight: 12,
+                                    backgroundColor:
+                                        dark ? ZavColors.darkMuted : ZavColors.muted,
+                                    color: ZavColors.accent,
+                                  ),
                                 ),
-                              ),
-                              const SizedBox(height: 6),
-                              Text(
-                                job.isError
-                                    ? 'Gagal: ${job.error ?? 'render error'}'
-                                    : 'Bot lagi proses ${job.quality ?? ''} — '
-                                        '${job.percent}%',
-                                style: TextStyle(
-                                    fontFamily: 'DMMono',
-                                    fontSize: 10,
-                                    height: 1.5,
-                                    color: job.isError ? ZavColors.accent : line),
-                              ),
+                                const SizedBox(height: 6),
+                                Text(
+                                  'Gagal: ${job.error ?? 'render error'}',
+                                  style: const TextStyle(
+                                      fontFamily: 'DMMono',
+                                      fontSize: 10,
+                                      height: 1.5,
+                                      color: ZavColors.accent),
+                                ),
+                              ] else
+                                _RenderProgress(job: job, line: line, sub: sub),
                               if (job.isError) ...[
                                 const SizedBox(height: 8),
                                 NeoButton(
@@ -372,7 +401,7 @@ class _StatusHdScreenState extends State<StatusHdScreen> {
                               ],
                             ],
                             if (job != null && job.isDone) ...[
-                              Text('SELESAI — KIRIM KE WHATSAPP',
+                              Text('SELESAI — KIRIM KODE KE BOT',
                                   style: TextStyle(
                                       fontFamily: 'Anton',
                                       fontSize: 14,
@@ -380,7 +409,7 @@ class _StatusHdScreenState extends State<StatusHdScreen> {
                                       color: line)),
                               const SizedBox(height: 8),
                               NeoButton(
-                                label: 'Kirim ke WhatsApp',
+                                label: 'Kirim kode ke bot',
                                 icon: Icons.chat_bubble_outline,
                                 filled: true,
                                 expand: true,
@@ -389,8 +418,8 @@ class _StatusHdScreenState extends State<StatusHdScreen> {
                               ),
                               const SizedBox(height: 8),
                               Text(
-                                'Chat bot terbuka dengan kode sudah terisi — '
-                                'tinggal tekan kirim, bot balas videonya.',
+                                'Bot balas videonya di chat. Teruskan ke Status '
+                                '— jangan ditambah stiker/teks.',
                                 style: TextStyle(
                                     fontFamily: 'DMMono',
                                     fontSize: 9.5,
@@ -548,4 +577,208 @@ class _StatusHdScreenState extends State<StatusHdScreen> {
           ],
         ),
       );
+}
+
+/// Angka persen render yang bergerak: tween ke nilai baru tiap polling, jadi
+/// kelihatan "hidup" (bukan angka yang lompat tiap 2 detik).
+class _RenderProgress extends StatelessWidget {
+  const _RenderProgress({required this.job, required this.line, required this.sub});
+
+  final StatusHdJob job;
+  final Color line;
+  final Color sub;
+
+  @override
+  Widget build(BuildContext context) {
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.center,
+          children: [
+            TweenAnimationBuilder<double>(
+              tween: Tween(begin: 0, end: (job.percent.clamp(0, 100)) / 100),
+              duration: const Duration(milliseconds: 700),
+              curve: Curves.easeOutCubic,
+              builder: (_, value, __) => Text(
+                '${(value * 100).round().toString().padLeft(2, '0')}%',
+                style: TextStyle(
+                  fontFamily: 'Anton',
+                  fontSize: 38,
+                  height: 1,
+                  letterSpacing: 1,
+                  color: ZavColors.accent,
+                ),
+              ),
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'RENDER ${(job.quality ?? '').toUpperCase()}',
+                    style: TextStyle(
+                      fontFamily: 'DMMono',
+                      fontSize: 10.5,
+                      fontWeight: FontWeight.w600,
+                      letterSpacing: 0.6,
+                      color: line,
+                    ),
+                  ),
+                  const SizedBox(height: 3),
+                  Text(
+                    job.state == 'queued'
+                        ? 'Antre di server — sebentar lagi jalan.'
+                        : 'Jangan tutup app. Di chat bot, kode ini masih '
+                            'dibilang "lagi proses" sampai selesai.',
+                    style: TextStyle(
+                      fontFamily: 'DMMono',
+                      fontSize: 9,
+                      height: 1.45,
+                      color: sub,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 8),
+        ClipRRect(
+          child: LinearProgressIndicator(
+            value: job.percent <= 0 ? null : job.percent / 100,
+            minHeight: 10,
+            backgroundColor: dark ? ZavColors.darkMuted : ZavColors.muted,
+            color: ZavColors.accent,
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+/// Preview video lokal sebelum di-upload, mengikuti rasio aslinya
+/// (portrait/landscape/1:1) supaya bisa dicek dulu isinya.
+class _VideoPreviewCard extends StatefulWidget {
+  const _VideoPreviewCard({required this.file});
+
+  final File file;
+
+  @override
+  State<_VideoPreviewCard> createState() => _VideoPreviewCardState();
+}
+
+class _VideoPreviewCardState extends State<_VideoPreviewCard> {
+  VideoPlayerController? _vc;
+  bool _ready = false;
+  bool _failed = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _init();
+  }
+
+  Future<void> _init() async {
+    try {
+      final vc = VideoPlayerController.file(widget.file);
+      await vc.initialize();
+      vc.setLooping(false);
+      if (!mounted) {
+        await vc.dispose();
+        return;
+      }
+      setState(() {
+        _vc = vc;
+        _ready = true;
+      });
+    } catch (_) {
+      if (mounted) setState(() => _failed = true);
+    }
+  }
+
+  @override
+  void dispose() {
+    _vc?.dispose();
+    super.dispose();
+  }
+
+  Future<void> _toggle() async {
+    final vc = _vc;
+    if (vc == null) return;
+    if (vc.value.position >= vc.value.duration) {
+      await vc.seekTo(Duration.zero);
+      await vc.play();
+      return;
+    }
+    if (vc.value.isPlaying) {
+      await vc.pause();
+    } else {
+      await vc.play();
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (_failed || !_ready || _vc == null) {
+      return Container(
+        height: 120,
+        color: Colors.black,
+        alignment: Alignment.center,
+        child: Text(
+          _failed ? 'Preview tidak tersedia' : 'Menyiapkan preview…',
+          style: const TextStyle(
+              fontFamily: 'DMMono', fontSize: 10, color: Colors.white70),
+        ),
+      );
+    }
+    final vc = _vc!;
+    final aspect = vc.value.aspectRatio > 0 ? vc.value.aspectRatio : 16 / 9;
+    final maxH = MediaQuery.sizeOf(context).height * 0.5;
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final width = constraints.maxWidth;
+        final natural = width / aspect;
+        final capped = natural > maxH;
+        return GestureDetector(
+          onTap: _toggle,
+          child: Container(
+            width: double.infinity,
+            height: capped ? maxH : natural,
+            color: Colors.black,
+            child: Stack(
+              alignment: Alignment.center,
+              children: [
+                SizedBox.expand(
+                  child: FittedBox(
+                    fit: capped ? BoxFit.cover : BoxFit.contain,
+                    child: SizedBox(
+                      width: vc.value.size.width <= 0 ? 720 : vc.value.size.width,
+                      height: vc.value.size.height <= 0 ? 1280 : vc.value.size.height,
+                      child: VideoPlayer(vc),
+                    ),
+                  ),
+                ),
+                ValueListenableBuilder<VideoPlayerValue>(
+                  valueListenable: vc,
+                  builder: (context, value, _) {
+                    if (value.isPlaying) return const SizedBox.shrink();
+                    return Container(
+                      width: 46,
+                      height: 46,
+                      color: ZavColors.accent,
+                      child: const Icon(Icons.play_arrow,
+                          size: 28, color: Colors.white),
+                    );
+                  },
+                ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+  }
 }

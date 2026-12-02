@@ -11,7 +11,6 @@ import '../services/engine.dart';
 import '../services/search.dart';
 import '../services/updater.dart';
 import 'result_screen.dart';
-import 'tiktok_browse_screen.dart';
 import 'update_screen.dart';
 
 /// Search for a video, a photo or an audio track across the supported sources,
@@ -70,22 +69,8 @@ class _SearchScreenState extends State<SearchScreen> {
       return;
     }
     FocusScope.of(context).unfocus();
-    // TikTok has no keyless endpoint that a plain HTTP client can use (their
-    // API is signed, tikwm is behind a JS challenge). The honest path is
-    // TikTok's own search page in the in-app browser, where a tap comes back
-    // as a video link to download.
-    if (wanted == SearchKind.video && chosen == SearchPlatform.tiktok) {
-      setState(() {
-        _kind = wanted;
-        _platform = chosen;
-        _busy = false;
-        _error = null;
-        _hits = const [];
-        _status = '';
-      });
-      await _openTiktok(q);
-      return;
-    }
+    // TikTok dicari di dalam app (tikwm → tautan mesin pencari + oEmbed);
+    // tidak ada lagi WebView TikTok yang menyuruh download/install app.
     setState(() {
       _busy = true;
       _error = null;
@@ -189,24 +174,6 @@ class _SearchScreenState extends State<SearchScreen> {
 
   bool presentGate() => updateGate.value != null;
 
-  /// Opens TikTok's own search in the in-app browser; whatever the user taps
-  /// comes back as a video link and goes through the normal result screen.
-  Future<void> _openTiktok(String query) async {
-    final pick = await Navigator.of(context)
-        .push<TikTokPick>(zavRoute(TikTokBrowseScreen(query: query)));
-    if (pick == null || !mounted) return;
-    await _open(
-      SearchHit(
-        platform: 'tiktok',
-        kind: SearchKind.video,
-        title: (pick.title == null || pick.title!.isEmpty)
-            ? 'TikTok · video'
-            : pick.title!,
-        url: pick.url,
-      ),
-    );
-  }
-
   @override
   Widget build(BuildContext context) {
     final dark = Theme.of(context).brightness == Brightness.dark;
@@ -272,27 +239,6 @@ class _SearchScreenState extends State<SearchScreen> {
                                     _platformChip(platform, line),
                                 ],
                               ),
-                              if (_kind == SearchKind.video) ...[
-                                const SizedBox(height: 10),
-                                NeoButton(
-                                  label: 'Cari di TikTok (di dalam app)',
-                                  icon: Icons.play_circle_outline,
-                                  small: true,
-                                  expand: true,
-                                  onTap: () {
-                                    final q = _controller.text.trim();
-                                    if (q.isEmpty) {
-                                      zavToast(
-                                        context,
-                                        'Ketik kata kuncinya dulu',
-                                      );
-                                      return;
-                                    }
-                                    FocusScope.of(context).unfocus();
-                                    _openTiktok(q);
-                                  },
-                                ),
-                              ],
                               const SizedBox(height: 12),
                               Row(
                                 children: [
@@ -377,10 +323,9 @@ class _SearchScreenState extends State<SearchScreen> {
                                 ? 'Sumber: Audius + YouTube. Instagram & '
                                       'Facebook belum bisa dicari tanpa login '
                                       '— tempel link-nya di Beranda.'
-                                : 'Sumber: TikTok (buka pencariannya di '
-                                      'dalam app), YouTube, dan Pinterest. '
-                                      'Instagram & Facebook: tempel link di '
-                                      'Beranda.',
+                                : 'Sumber: TikTok (hasil langsung di app), '
+                                      'YouTube, dan Pinterest. Instagram & '
+                                      'Facebook: tempel link di Beranda.',
                             style: TextStyle(
                               fontFamily: 'DMMono',
                               fontSize: 9.5,
@@ -408,7 +353,7 @@ class _SearchScreenState extends State<SearchScreen> {
   String _sourceLabel() {
     switch (_platform) {
       case SearchPlatform.tiktok:
-        return 'TikTok saja · pencarian TikTok di dalam app';
+        return 'TikTok saja · hasil tampil di app, ketuk untuk unduh';
       case SearchPlatform.youtube:
         return _kind == SearchKind.audio
             ? 'YouTube saja · audio track'
@@ -422,7 +367,7 @@ class _SearchScreenState extends State<SearchScreen> {
       case SearchPlatform.all:
         switch (_kind) {
           case SearchKind.video:
-            return 'TikTok (di dalam app) + YouTube';
+            return 'TikTok + YouTube + Pinterest';
           case SearchKind.photo:
             return 'Pinterest + Wikimedia + Openverse';
           case SearchKind.audio:

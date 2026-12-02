@@ -52,6 +52,7 @@ enum SearchPlatform {
           SearchPlatform.all,
           SearchPlatform.tiktok,
           SearchPlatform.youtube,
+          SearchPlatform.pinterest,
         ];
       case SearchKind.audio:
         return const [SearchPlatform.all, SearchPlatform.audio, SearchPlatform.youtube];

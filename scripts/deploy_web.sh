@@ -23,11 +23,11 @@ systemctl enable --now zavedown-web
 systemctl --no-pager --lines=3 status zavedown-web || true
 
 echo "==> TLS"
-if [ -d "/etc/letsencrypt/live/$HOST" ]; then
-  echo "sertifikat $HOST sudah ada"
-else
-  certbot --nginx -d "$HOST" --non-interactive --agree-tos -m dev@zavedya.id --redirect
-fi
+# Selalu jalankan certbot: template di repo cuma vhost port 80, dan certbot yang
+# menambahkan blok 443 + redirect. Kalau sertifikat sudah ada, certbot memakai
+# ulang (tanpa terbitkan baru) — tanpa langkah ini deploy ulang mematikan HTTPS
+# dan Cloudflare balas 526.
+certbot --nginx -d "$HOST" --non-interactive --agree-tos -m dev@zavedya.id --redirect
 
 nginx -t
 systemctl reload nginx

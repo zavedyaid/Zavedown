@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../core/theme.dart';
 import '../core/ui.dart';
 import '../services/config.dart';
+import '../services/storage.dart';
 import '../services/updater.dart';
 import 'update_screen.dart';
 
@@ -112,6 +113,48 @@ class _SettingsScreenState extends State<SettingsScreen> {
                             fontSize: 11.5,
                             height: 1.5,
                             color: dark ? const Color(0xFFB4B4B8) : ZavColors.mutedFg),
+                      ),
+                    ),
+                    const SizedBox(height: 24),
+                    _sectionTitle('PENYIMPANAN', dark),
+                    NeoCard(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            'Hasil unduhan disimpan di folder publik '
+                            'Download/ZaveDown (bukan Android/data), jadi '
+                            'kelihatan di pengelola file dan tetap ada walau '
+                            'app di-uninstall.',
+                            style: TextStyle(
+                                fontFamily: 'DMMono',
+                                fontSize: 11.5,
+                                height: 1.5,
+                                color: dark
+                                    ? const Color(0xFFB4B4B8)
+                                    : ZavColors.mutedFg),
+                          ),
+                          const SizedBox(height: 10),
+                          NeoButton(
+                            label: 'Izinkan akses file',
+                            icon: Icons.folder_open,
+                            small: true,
+                            expand: true,
+                            onTap: () async {
+                              final dir = await PublicStorage.downloadsDir(prompt: true);
+                              if (!context.mounted) return;
+                              if (dir != null) {
+                                zavToast(context, 'Siap: ${dir.path}');
+                              } else {
+                                await PublicStorage.openSettings();
+                                if (context.mounted) {
+                                  zavToast(context,
+                                      'Aktifkan "Akses semua file" untuk ZaveDown');
+                                }
+                              }
+                            },
+                          ),
+                        ],
                       ),
                     ),
                     const SizedBox(height: 24),

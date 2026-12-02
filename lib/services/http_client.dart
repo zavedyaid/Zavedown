@@ -19,11 +19,12 @@ const kAppUA = 'ZaveDown/1.0 (Android)';
 const kScrapeApiBase = 'https://api.siputzx.my.id';
 const kInvidiousBase = 'https://yt.chocolatemoo53.com';
 
-/// Status HD: the render service (am panel) and the WhatsApp bot that sends
-/// the finished file back. Both overridable with --dart-define.
+/// Status HD: render service milik ZaveDown sendiri (server/statushd.js di
+/// zavedown.zavedya.id) dan nomor WhatsApp bot yang mengirim hasilnya balik.
+/// Keduanya bisa ditimpa lewat --dart-define.
 const kStatusHdApi = String.fromEnvironment(
   'STATUS_HD_API',
-  defaultValue: 'https://am.zavedya.id/statushd',
+  defaultValue: 'https://zavedown.zavedya.id/statushd',
 );
 const kStatusHdBot = String.fromEnvironment(
   'STATUS_HD_BOT',
