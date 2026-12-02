@@ -1,5 +1,7 @@
 import 'dart:convert';
 
+import 'package:flutter/foundation.dart' show visibleForTesting;
+
 import '../models/search.dart';
 import 'http_client.dart';
 
@@ -129,21 +131,23 @@ class MediaSearch {
 
   // --------------------------------------------------------------- tikwm ---
 
-  /// tikwm sits behind Cloudflare: on some networks (server IPs especially) the
-  /// request is challenged, on most phones it goes through. Failure = empty.
-  /// TikTok: tikwm's JSON API first (fast, real thumbnails/counters), then a
-  /// web search for `site:tiktok.com` as a fallback — tikwm sits behind a
-  /// Cloudflare challenge that a non-browser client often cannot pass, and
-  /// without the fallback the whole platform silently returns nothing.
+  /// TikTok: tikwm's JSON API (fast, real thumbnails/counters) then a web
+  /// search for `site:tiktok.com/video`. tikwm sits behind Cloudflare, which
+  /// challenges some networks (datacenter IPs, shared CGNAT); the web search
+  /// keeps the platform usable there. When both answer with nothing the tikwm
+  /// error is propagated so the screen says *why* instead of a silent 0.
   Future<List<SearchHit>> _tiktok(String q) async {
-    List<SearchHit> hits = const [];
+    Object? tikwmError;
     try {
-      hits = await _tikwm(q);
-    } catch (_) {
-      // fall through to the web search
+      final hits = await _tikwm(q);
+      if (hits.isNotEmpty) return hits;
+    } catch (e) {
+      tikwmError = e;
     }
-    if (hits.isNotEmpty) return hits;
-    return _tiktokViaSearch(q);
+    final fallback = await _tiktokViaSearch(q);
+    if (fallback.isNotEmpty) return fallback;
+    if (tikwmError != null) throw tikwmError;
+    return const [];
   }
 
   Future<List<SearchHit>> _tiktokViaSearch(String q) async {
@@ -151,54 +155,157 @@ class MediaSearch {
     final engines = <String>[
       'https://html.duckduckgo.com/html/?q=$query',
       'https://www.bing.com/search?q=$query&count=30',
+      // Bing RSS keeps the target URL readable instead of wrapping it; some
+      // networks that get the bot wall on the HTML page still get this.
+      'https://www.bing.com/search?q=$query&format=rss&count=30',
+      'https://search.yahoo.com/search?p=$query&n=30',
     ];
     for (final url in engines) {
       try {
         final html = await _getText(url);
-        final hits = _tiktokLinks(html);
+        final hits = tiktokLinks(html);
         if (hits.isNotEmpty) return hits;
       } catch (_) {}
     }
     return const [];
   }
 
-  /// Pulls `tiktok.com/@user/video/<id>` links out of a search result page and
-  /// uses the anchor text as the title.
-  static List<SearchHit> _tiktokLinks(String html) {
+  static final _tiktokUrl = RegExp(
+    r'tiktok\.com/@([A-Za-z0-9_.]+)/video/(\d+)',
+    caseSensitive: false,
+  );
+  static final _anchor = RegExp(
+    r'<a\b[^>]*?href="([^"]+)"[^>]*>(.*?)</a>',
+    caseSensitive: false,
+    dotAll: true,
+  );
+
+  /// Pulls `tiktok.com/@user/video/<id>` links out of a search-result page.
+  ///
+  /// Engines never link the target directly: DuckDuckGo wraps it in
+  /// `?uddg=`, Bing in `u=a1<base64>`, Yahoo in `/RU=<encoded>`, so matching
+  /// the raw href (the old behaviour) found zero results even when the page
+  /// was full of TikTok videos. Direct links (Bing RSS) work too.
+  @visibleForTesting
+  static List<SearchHit> tiktokLinks(String html) {
     final out = <SearchHit>[];
     final seen = <String>{};
-    final anchor = RegExp(
-      r'<a[^>]+href="[^"]*?(?:https?://)?(?:www\.)?tiktok\.com/@([A-Za-z0-9_.]+)/video/(\d+)',
-      caseSensitive: false,
-    );
-    for (final m in anchor.allMatches(html)) {
-      final user = m.group(1)!;
-      final id = m.group(2)!;
-      if (!seen.add(id)) continue;
-      final tail = html.substring(m.end, (m.end + 400).clamp(0, html.length));
-      final title = RegExp(r'>([^<>]{4,160})<')
-          .firstMatch(tail)
-          ?.group(1)
-          ?.replaceAll(RegExp(r'&#\d+;|&amp;|&quot;|&#39;'), ' ')
+
+    void add(String user, String id, String? title) {
+      if (!seen.add(id)) return;
+      final clean = (title ?? '')
+          .replaceAll(RegExp(r'<[^>]+>'), ' ')
+          .replaceAll(RegExp(r'&#\d+;|&amp;|&quot;|&#39;|&nbsp;'), ' ')
+          .replaceAll(RegExp(r'\s+'), ' ')
           .trim();
       out.add(SearchHit(
         platform: 'tiktok',
         kind: SearchKind.video,
-        title: (title == null || title.isEmpty) ? 'TikTok · @$user' : title,
+        title: clean.length >= 4 ? clean : 'TikTok · @$user',
         url: 'https://www.tiktok.com/@$user/video/$id',
         author: user,
       ));
+    }
+
+    for (final m in _anchor.allMatches(html)) {
+      final target = resolveResultUrl(m.group(1)!);
+      final hit = _tiktokUrl.firstMatch(target);
+      if (hit == null) continue;
+      add(hit.group(1)!, hit.group(2)!, m.group(2));
+      if (out.length >= 12) return out;
+    }
+    // Bare URLs: `<link>` in RSS, anchors whose href is plain text, and engines
+    // that leave the target readable inside the redirect parameter.
+    for (final m in _tiktokUrl.allMatches(html)) {
+      add(m.group(1)!, m.group(2)!, null);
       if (out.length >= 12) break;
     }
     return out;
   }
 
+  /// Turns an engine redirect into the real result URL.
+  @visibleForTesting
+  static String resolveResultUrl(String href) {
+    var h = href.trim().replaceAll('&amp;', '&');
+    if (h.startsWith('//')) h = 'https:$h';
+    final uri = Uri.tryParse(h);
+    if (uri == null) return h;
+
+    // DuckDuckGo: `//duckduckgo.com/l/?uddg=<encoded target>`
+    final ddg = uri.queryParameters['uddg'];
+    if (ddg != null && ddg.isNotEmpty) return ddg;
+
+    // Yahoo: `.../RU=<encoded target>/RK=...`
+    final ru = RegExp(r'/RU=([^/]+)').firstMatch(h);
+    if (ru != null) {
+      final decoded = Uri.decodeComponent(ru.group(1)!);
+      if (decoded.contains('tiktok.com')) return decoded;
+    }
+
+    // Bing: `?u=a1<base64url target>` (or a plain encoded URL).
+    final u = uri.queryParameters['u'];
+    if (u != null && u.isNotEmpty) {
+      if (u.startsWith('a1')) {
+        try {
+          var b64 = u.substring(2).replaceAll('-', '+').replaceAll('_', '/');
+          while (b64.length % 4 != 0) {
+            b64 += '=';
+          }
+          return utf8.decode(base64.decode(b64));
+        } catch (_) {}
+      }
+      if (u.startsWith('http') || u.contains('%2F')) {
+        return Uri.decodeComponent(u);
+      }
+    }
+    return h;
+  }
+
   Future<List<SearchHit>> _tikwm(String q) async {
-    final json = await _getJson(
-      'https://www.tikwm.com/api/feed/search'
-      '?keywords=${Uri.encodeQueryComponent(q)}&count=12',
-    );
-    if (json is! Map) return const [];
+    Object? firstError;
+    // GET first; POST to the same endpoint gets through some Cloudflare setups
+    // that challenge GETs.
+    for (final method in const ['GET', 'POST']) {
+      try {
+        final headers = browserHeaders(
+          referer: 'https://www.tikwm.com/',
+          extra: {
+            'Accept': 'application/json, text/javascript, */*; q=0.01',
+            'Origin': 'https://www.tikwm.com',
+          },
+        );
+        final res = method == 'GET'
+            ? await getUrl(
+                'https://www.tikwm.com/api/feed/search'
+                '?keywords=${Uri.encodeQueryComponent(q)}'
+                '&count=12&cursor=0&hd=1',
+                headers: headers,
+                timeout: _timeout,
+              )
+            : await postForm(
+                'https://www.tikwm.com/api/feed/search/',
+                {'keywords': q, 'count': '12', 'cursor': '0', 'hd': '1'},
+                headers: headers,
+                timeout: _timeout,
+              );
+        if (res.statusCode != 200) {
+          throw HttpError('tikwm balas ${res.statusCode}', res.statusCode);
+        }
+        final json = jsonDecode(utf8.decode(res.bodyBytes, allowMalformed: true));
+        if (json is! Map) throw HttpError('tikwm: balasan bukan JSON');
+        final code = _int(json['code']);
+        if (code != 0) throw HttpError('tikwm: ${json['msg'] ?? 'kode $code'}');
+        final out = _tikwmHits(json);
+        if (out.isEmpty) throw HttpError('tikwm: 0 hasil');
+        return out;
+      } catch (e) {
+        firstError ??= e;
+      }
+    }
+    throw firstError ?? HttpError('tikwm tidak bisa dihubungi');
+  }
+
+  static List<SearchHit> _tikwmHits(Map json) {
     final data = json['data'];
     final videos = data is Map ? data['videos'] : (data is List ? data : null);
     if (videos is! List) return const [];
