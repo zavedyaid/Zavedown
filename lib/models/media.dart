@@ -8,6 +8,8 @@ class DownloadOption {
     this.watermark = false,
     this.size,
     this.headers,
+    this.audioUrl,
+    this.audioFormat,
   });
 
   final String label; // "HD · no watermark"
@@ -20,6 +22,15 @@ class DownloadOption {
   /// Extra request headers the CDN insists on (TeraBox wants a Referer + the
   /// account cookie, some Instagram/Facebook CDNs want a Referer).
   final Map<String, String>? headers;
+
+  /// Audio track to mux into [url] before handing the file over — YouTube
+  /// serves 720p+ as video-only, and a phone has no ffmpeg. The app downloads
+  /// both streams and remuxes them with Android's MediaMuxer (no re-encode),
+  /// so the saved MP4 has sound.
+  final String? audioUrl;
+  final String? audioFormat;
+
+  bool get needsMux => audioUrl != null && audioUrl!.isNotEmpty;
 
   String get ext {
     if (format != null && format!.isNotEmpty) return format!.toLowerCase();

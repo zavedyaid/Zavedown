@@ -36,6 +36,7 @@ class _SearchScreenState extends State<SearchScreen> {
   final _search = const MediaSearch();
 
   SearchKind _kind = SearchKind.video;
+  SearchPlatform _platform = SearchPlatform.all;
   bool _busy = false;
   bool _opening = false;
   String? _error;
@@ -47,7 +48,7 @@ class _SearchScreenState extends State<SearchScreen> {
     super.dispose();
   }
 
-  Future<void> _run([SearchKind? kind]) async {
+  Future<void> _run([SearchKind? kind, SearchPlatform? platform]) async {
     final q = _controller.text.trim();
     if (q.isEmpty) {
       zavToast(context, 'Ketik kata kuncinya dulu');
@@ -58,14 +59,20 @@ class _SearchScreenState extends State<SearchScreen> {
       _busy = true;
       _error = null;
       _kind = kind ?? _kind;
+      _platform = platform ?? _platform;
     });
     try {
-      final hits = await _search.search(q, _kind);
+      final hits = await _search.search(q, _kind, platform: _platform);
       if (!mounted) return;
       setState(() {
         _hits = hits;
         _busy = false;
-        if (hits.isEmpty) _error = 'Tidak ada hasil untuk "$q"';
+        if (hits.isEmpty) {
+          _error = _platform == SearchPlatform.all
+              ? 'Tidak ada hasil untuk "$q"'
+              : 'Tidak ada hasil ${_platform.label} untuk "$q" — coba '
+                  'platform lain atau pilih Semua';
+        }
       });
     } catch (e) {
       if (!mounted) return;
@@ -91,11 +98,16 @@ class _SearchScreenState extends State<SearchScreen> {
         // Audio (Audius) and photos (Openverse) download straight from the hit.
         final isAudio = hit.kind == SearchKind.audio;
         final isImage = hit.kind == SearchKind.photo;
+        // A Pinterest video hit is already a plain MP4, so it needs no
+        // resolver and it carries its own audio track.
+        final isVideo = !isAudio && !isImage;
         final format = isAudio
             ? 'MP3'
-            : (direct.toLowerCase().contains('.png') ? 'PNG' : 'JPG');
+            : isVideo
+                ? 'MP4'
+                : (direct.toLowerCase().contains('.png') ? 'PNG' : 'JPG');
         result = MediaResult(
-          platform: isAudio ? 'audius' : 'photo',
+          platform: hit.platform,
           title: hit.title,
           author: hit.author,
           authorAvatar: hit.avatar,
@@ -105,9 +117,13 @@ class _SearchScreenState extends State<SearchScreen> {
           slides: isImage ? [direct] : const [],
           downloads: [
             DownloadOption(
-              label: isAudio ? 'Audio · MP3' : 'Foto · $format',
+              label: isVideo
+                  ? 'Video · MP4'
+                  : isAudio
+                      ? 'Audio · MP3'
+                      : 'Foto · $format',
               url: direct,
-              quality: isAudio ? 'mp3' : 'image',
+              quality: isVideo ? 'hd' : (isAudio ? 'mp3' : 'image'),
               format: format,
             ),
           ],
@@ -182,16 +198,23 @@ class _SearchScreenState extends State<SearchScreen> {
                                   ],
                                 ],
                               ),
+                              const SizedBox(height: 10),
+                              // Which platform to ask. "Semua" queries every
+                              // source that has an anonymous endpoint.
+                              Wrap(
+                                spacing: 6,
+                                runSpacing: 6,
+                                children: [
+                                  for (final platform in SearchPlatform.values)
+                                    _platformChip(platform, line),
+                                ],
+                              ),
                               const SizedBox(height: 12),
                               Row(
                                 children: [
                                   Expanded(
                                     child: Text(
-                                      _kind == SearchKind.photo
-                                          ? 'Foto Wikimedia + Openverse'
-                                          : _kind == SearchKind.audio
-                                              ? 'Audio Audius + YouTube'
-                                              : 'TikTok + YouTube',
+                                      _sourceLabel(),
                                       style: TextStyle(
                                           fontFamily: 'DMMono',
                                           fontSize: 9.5,
@@ -243,15 +266,16 @@ class _SearchScreenState extends State<SearchScreen> {
                           const SizedBox(height: 6),
                           Text(
                             _kind == SearchKind.photo
-                                ? 'Sumber: Wikimedia Commons + Openverse — '
-                                    'lisensi tiap foto ada di kartunya.'
+                                ? 'Sumber: Pinterest + Wikimedia Commons + '
+                                    'Openverse. Lisensi tiap foto ada di '
+                                    'kartunya.'
                                 : _kind == SearchKind.audio
                                     ? 'Sumber: Audius + YouTube. Instagram & '
-                                        'Pinterest belum bisa dicari tanpa login — '
-                                        'tempel link-nya di Beranda.'
-                                    : 'Sumber: TikTok (kalau jaringanmu lolos) + '
-                                        'YouTube. Instagram & Pinterest: tempel '
-                                        'link di Beranda.',
+                                        'Facebook belum bisa dicari tanpa login '
+                                        '— tempel link-nya di Beranda.'
+                                    : 'Sumber: TikTok (kalau jaringanmu lolos), '
+                                        'YouTube, dan Pinterest. Instagram & '
+                                        'Facebook: tempel link di Beranda.',
                             style: TextStyle(
                                 fontFamily: 'DMMono',
                                 fontSize: 9.5,
@@ -270,6 +294,62 @@ class _SearchScreenState extends State<SearchScreen> {
           ),
           if (_opening) const LoadingOverlay(label: 'Membuka hasil'),
         ],
+      ),
+    );
+  }
+
+  /// Honest description of what the current filter actually asks.
+  String _sourceLabel() {
+    switch (_platform) {
+      case SearchPlatform.tiktok:
+        return 'TikTok saja · search lewat tikwm';
+      case SearchPlatform.youtube:
+        return _kind == SearchKind.audio
+            ? 'YouTube saja · audio track'
+            : 'YouTube saja · video';
+      case SearchPlatform.pinterest:
+        return 'Pinterest saja · foto + video pin';
+      case SearchPlatform.photo:
+        return 'Wikimedia Commons + Openverse';
+      case SearchPlatform.audio:
+        return 'Audius · MP3 langsung';
+      case SearchPlatform.all:
+        switch (_kind) {
+          case SearchKind.video:
+            return 'TikTok + YouTube + Pinterest';
+          case SearchKind.photo:
+            return 'Pinterest + Wikimedia + Openverse';
+          case SearchKind.audio:
+            return 'Audius + YouTube';
+        }
+    }
+  }
+
+  Widget _platformChip(SearchPlatform platform, Color line) {
+    final selected = _platform == platform;
+    return GestureDetector(
+      onTap: () => _run(null, platform),
+      behavior: HitTestBehavior.opaque,
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+        decoration: BoxDecoration(
+          color: selected ? line : Colors.transparent,
+          border: Border.all(color: line, width: 2),
+        ),
+        child: Text(
+          platform.label.toUpperCase(),
+          style: TextStyle(
+            fontFamily: 'DMMono',
+            fontSize: 10,
+            letterSpacing: 0.4,
+            fontWeight: FontWeight.w500,
+            color: selected
+                ? (Theme.of(context).brightness == Brightness.dark
+                    ? ZavColors.darkBg
+                    : ZavColors.paper)
+                : line,
+          ),
+        ),
       ),
     );
   }
@@ -318,6 +398,10 @@ class _SearchScreenState extends State<SearchScreen> {
                 ? Container(color: dark ? ZavColors.darkMuted : ZavColors.muted)
                 : Image.network(thumb,
                     fit: BoxFit.cover,
+                    // Decode at the size shown, not at 1080p: full-size
+                    // bitmaps in a scrolling list are what makes it stutter.
+                    cacheWidth: 288,
+                    filterQuality: FilterQuality.low,
                     errorBuilder: (_, e, s) =>
                         Container(color: dark ? ZavColors.darkMuted : ZavColors.muted)),
           ),
@@ -340,7 +424,8 @@ class _SearchScreenState extends State<SearchScreen> {
                 const SizedBox(height: 4),
                 Text(
                   [
-                    hit.author ?? hit.platform,
+                    hit.platform.toUpperCase(),
+                    if (hit.author != null && hit.author!.isNotEmpty) hit.author!,
                     if (hit.durationLabel.isNotEmpty) hit.durationLabel,
                     if (hit.views != null && hit.views! > 0) '${formatCount(hit.views)} views',
                     if (hit.license != null) hit.license!.toUpperCase(),

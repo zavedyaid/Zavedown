@@ -6,11 +6,15 @@ import 'http_client.dart';
 /// Cross-platform media search, entirely on-device.
 ///
 /// Sources that answer without a login or an API key:
-///   video  -> TikTok (tikwm, best-effort) + YouTube (Invidious)
+///   video  -> TikTok (tikwm, best-effort) + YouTube (Invidious) + Pinterest
 ///   audio  -> Audius (free API, direct MP3) + YouTube (audio track)
-///   foto   -> Openverse (Creative-Commons photos, license included)
+///   foto   -> Pinterest + Wikimedia Commons + Openverse (license included)
 ///
-/// Instagram and Pinterest have no anonymous search endpoint; their links stay
+/// Pinterest answers the server-rendered search page with its initial redux
+/// state embedded (`__PWS_INITIAL_PROPS__`), so photos and video pins come back
+/// as direct i.pinimg.com / v1.pinimg.com URLs — no resolver round-trip.
+///
+/// Instagram and Facebook have no anonymous search endpoint; their links stay
 /// supported on the home screen, just not searchable from here.
 class MediaSearch {
   const MediaSearch({this.invidiousBase = kInvidiousBase});
@@ -19,17 +23,35 @@ class MediaSearch {
 
   static const _timeout = Duration(seconds: 22);
 
-  Future<List<SearchHit>> search(String query, SearchKind kind) async {
+  Future<List<SearchHit>> search(
+    String query,
+    SearchKind kind, {
+    SearchPlatform platform = SearchPlatform.all,
+  }) async {
     final q = query.trim();
     if (q.isEmpty) return const [];
+    final sources = <Future<List<SearchHit>>>[];
     switch (kind) {
       case SearchKind.video:
-        return _merge([_tiktok(q), _youtube(q)]);
+        if (platform.allows('tiktok')) sources.add(_tiktok(q));
+        if (platform.allows('youtube')) sources.add(_youtube(q));
+        if (platform.allows('pinterest')) {
+          sources.add(_pinterest(q, SearchKind.video));
+        }
       case SearchKind.audio:
-        return _merge([_audius(q), _youtube(q, asAudio: true)]);
+        if (platform.allows('audius')) sources.add(_audius(q));
+        if (platform.allows('youtube')) sources.add(_youtube(q, asAudio: true));
       case SearchKind.photo:
-        return _merge([_commons(q), _openverse(q)]);
+        if (platform.allows('pinterest')) {
+          sources.add(_pinterest(q, SearchKind.photo));
+        }
+        if (platform.allows('photo')) {
+          sources.add(_commons(q));
+          sources.add(_openverse(q));
+        }
     }
+    if (sources.isEmpty) return const [];
+    return _merge(sources);
   }
 
   /// Runs the sources in parallel; one being blocked must not sink the rest.
@@ -134,6 +156,108 @@ class MediaSearch {
     return out;
   }
 
+  // ----------------------------------------------------------- pinterest ---
+
+  /// Pinterest answers its server-rendered search page with the whole result
+  /// set embedded as redux state — no key, no login. Photo pins carry the
+  /// original JPEG/PNG, video pins a plain MP4 (`V_720P`), both on i.pinimg.com.
+  Future<List<SearchHit>> _pinterest(String q, SearchKind kind) async {
+    final html = await _getText(
+      'https://www.pinterest.com/search/pins/'
+      '?q=${Uri.encodeQueryComponent(q)}&rs=typed',
+    );
+    return parsePinterest(html, kind, query: q);
+  }
+
+  /// Pure: parses the `__PWS_INITIAL_PROPS__` blob of a Pinterest search page.
+  /// Public + static so it is testable from a saved page without any network.
+  static List<SearchHit> parsePinterest(
+    String html,
+    SearchKind kind, {
+    String query = '',
+  }) {
+    final match = _pwsProps.firstMatch(html);
+    if (match == null) return const [];
+    Map<String, dynamic> root;
+    try {
+      final decoded = jsonDecode(match.group(1)!);
+      if (decoded is! Map<String, dynamic>) return const [];
+      root = decoded;
+    } catch (_) {
+      return const [];
+    }
+    final redux = root['initialReduxState'];
+    final pins = redux is Map ? redux['pins'] : null;
+    if (pins is! Map) return const [];
+
+    final out = <SearchHit>[];
+    for (final raw in pins.values) {
+      if (raw is! Map) continue;
+      if (raw['type'] != 'pin') continue;
+      final images = raw['images'];
+      final thumb = images is Map
+          ? _text((images['474x'] as Map?)?['url']) ??
+              _text((images['236x'] as Map?)?['url'])
+          : null;
+      // Pinterest ships no title with most pins; label the card with the
+      // search it came from instead of a wall of "Pinterest".
+      final title = _text(raw['grid_title']) ??
+          _text(raw['title']) ??
+          (query.isEmpty ? 'Pinterest' : 'Pinterest · $query');
+      final id = _text(raw['id']);
+      final page = id == null ? null : 'https://www.pinterest.com/pin/$id/';
+
+      if (kind == SearchKind.video) {
+        final video = _pinterestVideo(raw['videos']);
+        if (video == null) continue;
+        out.add(SearchHit(
+          platform: 'pinterest',
+          kind: SearchKind.video,
+          title: title,
+          url: page ?? video,
+          directUrl: video,
+          thumb: thumb,
+        ));
+        continue;
+      }
+
+      // A video pin also carries a cover image, but asking for photos should
+      // not return clips the UI then tries to open as a picture.
+      if (raw['videos'] != null) continue;
+      final full = images is Map ? _text((images['orig'] as Map?)?['url']) : null;
+      if (full == null) continue;
+      out.add(SearchHit(
+        platform: 'pinterest',
+        kind: SearchKind.photo,
+        title: title,
+        url: page ?? full,
+        directUrl: full,
+        thumb: thumb ?? full,
+      ));
+    }
+    // Video pins are a minority; photos are what Pinterest search is for.
+    return out.take(24).toList();
+  }
+
+  /// `videos.video_list` prefers MP4 (`V_720P`); HLS entries are playlists and
+  /// would need a segment downloader, so they are only a last resort.
+  static String? _pinterestVideo(Object? raw) {
+    if (raw is! Map) return null;
+    final list = raw['video_list'];
+    if (list is! Map) return null;
+    final mp4 = list.entries
+        .where((e) => e.value is Map)
+        .where((e) => (e.value as Map)['url']?.toString().contains('.mp4') ?? false)
+        .toList();
+    if (mp4.isEmpty) return null;
+    mp4.sort((a, b) {
+      final aw = _int((a.value as Map)['width']);
+      final bw = _int((b.value as Map)['width']);
+      return bw.compareTo(aw);
+    });
+    return _text((mp4.first.value as Map)['url']);
+  }
+
   // ----------------------------------------------------------- openverse ---
 
   /// Wikimedia Commons: free, no key, and it carries the author + license in
@@ -205,6 +329,33 @@ class MediaSearch {
     return out;
   }
 
+  /// Fetches HTML (the Pinterest page) with the browser headers, one retry on
+  /// a 429/403 — same policy as [_getJson].
+  Future<String> _getText(String url) async {
+    Object? lastError;
+    for (var attempt = 0; attempt < 2; attempt++) {
+      try {
+        final res = await getUrl(
+          url,
+          headers: browserHeaders(extra: {
+            'Accept': 'text/html,application/xhtml+xml',
+            'Accept-Language': 'en-US,en;q=0.9',
+          }),
+          timeout: _timeout,
+        );
+        if (res.statusCode < 200 || res.statusCode >= 300) {
+          throw HttpError('Pencarian balas ${res.statusCode}', res.statusCode);
+        }
+        return utf8.decode(res.bodyBytes, allowMalformed: true);
+      } on HttpError catch (e) {
+        lastError = e;
+        if (e.status != 429 && e.status != 401 && e.status != 403) rethrow;
+        await Future<void>.delayed(Duration(milliseconds: 700 * (attempt + 1)));
+      }
+    }
+    throw lastError ?? HttpError('Pencarian gagal');
+  }
+
   Future<Object?> _getJson(String url, {String? userAgent}) async {
     // One retry: Openverse/Wikimedia answer 429/401 for a burst, then recover.
     Object? lastError;
@@ -260,6 +411,20 @@ class MediaSearch {
     }
     return best;
   }
+
+  static String? _text(Object? raw) {
+    if (raw is String) {
+      final v = raw.trim();
+      return v.isEmpty ? null : v;
+    }
+    return null;
+  }
+
+  /// The redux state Pinterest embeds in its search page.
+  static final _pwsProps = RegExp(
+    r'<script id="__PWS_INITIAL_PROPS__"[^>]*>(.*?)</script>',
+    dotAll: true,
+  );
 
   static int _int(Object? raw) {
     if (raw is num) return raw.toInt();

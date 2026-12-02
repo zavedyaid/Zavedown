@@ -87,7 +87,21 @@ class YoutubeProvider implements DownloadProvider {
 
     final downloads = <DownloadOption>[];
 
-    // Progressive (video+audio in one file) — playable without muxing.
+    // Audio track first: every 720p+ stream is video-only, and the phone
+    // remuxes it with this track so the saved MP4 is never silent.
+    final adaptive = (streaming['adaptiveFormats'] as List?) ?? const [];
+    final audios = adaptive
+        .whereType<Map>()
+        .where((f) => (f['url']?.toString().isNotEmpty ?? false))
+        .where((f) => (f['mimeType']?.toString() ?? '').startsWith('audio/'))
+        .toList()
+      ..sort((a, b) =>
+          ((b['bitrate'] as num?) ?? 0).compareTo((a['bitrate'] as num?) ?? 0));
+    final bestAudio = audios.isNotEmpty ? audios.first : null;
+    final bestAudioUrl = bestAudio?['url']?.toString();
+
+    // Progressive (video+audio in one file) — the one stream that plays with
+    // sound as-is. ANDROID_VR usually only offers 360p here.
     final formats = (streaming['formats'] as List?) ?? const [];
     final progressive = formats
         .whereType<Map>()
@@ -98,7 +112,7 @@ class YoutubeProvider implements DownloadProvider {
     for (final f in progressive) {
       final label = f['qualityLabel']?.toString() ?? 'Video';
       downloads.add(DownloadOption(
-        label: 'Video $label · MP4',
+        label: 'Video $label · MP4 · ada suara',
         url: f['url'].toString(),
         quality: label.toLowerCase().contains('720') || label.toLowerCase().contains('1080')
             ? 'hd'
@@ -107,21 +121,45 @@ class YoutubeProvider implements DownloadProvider {
       ));
     }
 
-    // Audio-only track (m4a) — the best bitrate available.
-    final adaptive = (streaming['adaptiveFormats'] as List?) ?? const [];
-    final audios = adaptive
-        .whereType<Map>()
-        .where((f) => (f['url']?.toString().isNotEmpty ?? false))
-        .where((f) => (f['mimeType']?.toString() ?? '').startsWith('audio/'))
-        .toList()
-      ..sort((a, b) =>
-          ((b['bitrate'] as num?) ?? 0).compareTo((a['bitrate'] as num?) ?? 0));
-    if (audios.isNotEmpty) {
-      final a = audios.first;
-      final kbps = (((a['bitrate'] as num?) ?? 0) / 1000).round();
+    // HD streams are video-only: keep the audio next to them so the downloader
+    // can remux both into one MP4 (MediaMuxer, no ffmpeg on the phone).
+    if (bestAudioUrl != null && bestAudioUrl.isNotEmpty) {
+      final videos = adaptive
+          .whereType<Map>()
+          .where((f) => (f['url']?.toString().isNotEmpty ?? false))
+          .where((f) {
+            final mime = (f['mimeType']?.toString() ?? '').toLowerCase();
+            // avc1 keeps MediaMuxer happy on every device; av01/vp9 often are
+            // not muxable with an AAC track.
+            return mime.startsWith('video/mp4') && mime.contains('avc1');
+          })
+          .toList()
+        ..sort((a, b) =>
+            ((b['height'] as num?) ?? 0).compareTo((a['height'] as num?) ?? 0));
+      final seen = <int>{};
+      for (final f in videos) {
+        final height = (f['height'] as num?)?.toInt() ?? 0;
+        if (height < 720) continue;
+        if (!seen.add(height)) continue;
+        downloads.add(DownloadOption(
+          label: 'Video ${height}p · gabung suara',
+          url: f['url'].toString(),
+          quality: 'hd',
+          format: 'MP4',
+          audioUrl: bestAudioUrl,
+          audioFormat: (bestAudio?['mimeType']?.toString() ?? '').contains('mp4')
+              ? 'M4A'
+              : 'WEBM',
+        ));
+        if (seen.length >= 3) break;
+      }
+    }
+
+    if (bestAudio != null) {
+      final kbps = (((bestAudio['bitrate'] as num?) ?? 0) / 1000).round();
       downloads.add(DownloadOption(
         label: kbps > 0 ? 'Audio · M4A ${kbps}kbps' : 'Audio · M4A',
-        url: a['url'].toString(),
+        url: bestAudio['url'].toString(),
         quality: 'audio',
         format: 'M4A',
       ));

@@ -27,6 +27,7 @@ class FakeDownloader extends FileDownloader {
     DownloadOption option,
     MediaResult result, {
     void Function(DownloadProgress)? onProgress,
+    void Function(String)? onStage,
     bool Function()? shouldCancel,
   }) async {
     order.add(option.url);

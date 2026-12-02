@@ -180,7 +180,12 @@ class GalleryScreen extends StatelessWidget {
           errorBuilder: (_, e, s) => fallback);
     }
     if (record.thumbnail != null && record.thumbnail!.isNotEmpty) {
-      return Image.network(record.thumbnail!, fit: BoxFit.cover,
+      return Image.network(record.thumbnail!,
+          fit: BoxFit.cover,
+          // Grid tiles are ~110 dp: decoding the full screenshot here is a
+          // guaranteed jank source while scrolling.
+          cacheWidth: 330,
+          filterQuality: FilterQuality.low,
           errorBuilder: (_, e, s) => fallback);
     }
     return fallback;

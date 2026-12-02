@@ -18,6 +18,9 @@ class DownloadTask {
 
   TaskStatus status = TaskStatus.queued;
   DownloadProgress? progress;
+
+  /// Human-readable phase while running ("Mengunduh audio", "Menggabung suara").
+  String? stage;
   String? path;
   String? error;
   bool cancelRequested = false;
@@ -47,6 +50,11 @@ class DownloadManager extends ChangeNotifier {
   final List<DownloadTask> _tasks = [];
   int _seq = 0;
   bool _running = false;
+
+  /// Progress arrives per network chunk; rebuilding every listener 100x/second
+  /// is what makes the UI stutter during a download. Coalesce to ~5 fps.
+  int _lastProgressNotify = 0;
+  static const _progressIntervalMs = 200;
 
   /// Newest task first.
   List<DownloadTask> get tasks => List.unmodifiable(_tasks);
@@ -148,6 +156,13 @@ class DownloadManager extends ChangeNotifier {
         task.result,
         onProgress: (p) {
           task.progress = p;
+          final now = DateTime.now().millisecondsSinceEpoch;
+          if (now - _lastProgressNotify < _progressIntervalMs) return;
+          _lastProgressNotify = now;
+          notifyListeners();
+        },
+        onStage: (stage) {
+          task.stage = stage;
           notifyListeners();
         },
         shouldCancel: () => task.cancelRequested,
@@ -161,6 +176,7 @@ class DownloadManager extends ChangeNotifier {
       }
       task
         ..path = file.path
+        ..stage = null
         ..status = TaskStatus.done;
       await history.add(HistoryRecord(
         title: task.result.title,
@@ -175,8 +191,10 @@ class DownloadManager extends ChangeNotifier {
       ));
     } catch (e) {
       task
+        ..stage = null
         ..status = TaskStatus.error
         ..error = e.toString();
+      notifyListeners();
     }
   }
 }

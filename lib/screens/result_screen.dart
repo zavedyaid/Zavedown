@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
@@ -259,38 +260,39 @@ class _ResultScreenState extends State<ResultScreen> {
                 ],
               ),
               Expanded(
-                child: ListenableBuilder(
-                  listenable: widget.manager,
-                  builder: (context, _) => ListView(
-                    padding: const EdgeInsets.fromLTRB(16, 18, 16, 40),
-                    children: [
-                      _preview(dark),
-                      if (result.isSlideshow) ...[
-                        const SizedBox(height: 12),
-                        _slideTools(dark),
-                      ],
-                      const SizedBox(height: 16),
-                      _authorCard(dark),
-                      if (result.stats != null && !result.stats!.isEmpty) ...[
-                        const SizedBox(height: 12),
-                        _statsRow(dark),
-                      ],
-                      const SizedBox(height: 16),
-                      _captionCard(dark),
-                      if (result.comments.isNotEmpty) ...[
-                        const SizedBox(height: 22),
-                        _comments(dark),
-                      ],
-                      const SizedBox(height: 22),
-                      _formatSection(dark),
-                      const SizedBox(height: 20),
-                      _prioritySection(dark),
-                      const SizedBox(height: 20),
-                      _scheduleSection(dark),
-                      const SizedBox(height: 20),
-                      _actionRow(),
+                // Only the format cards and the action row depend on the
+                // download queue. Wrapping the whole page made every progress
+                // tick rebuild the video preview and the comment list — that
+                // is what made scrolling and playback feel stuttery.
+                child: ListView(
+                  padding: const EdgeInsets.fromLTRB(16, 18, 16, 40),
+                  children: [
+                    _preview(dark),
+                    if (result.isSlideshow) ...[
+                      const SizedBox(height: 12),
+                      _slideTools(dark),
                     ],
-                  ),
+                    const SizedBox(height: 16),
+                    _authorCard(dark),
+                    if (result.stats != null && !result.stats!.isEmpty) ...[
+                      const SizedBox(height: 12),
+                      _statsRow(dark),
+                    ],
+                    const SizedBox(height: 16),
+                    _captionCard(dark),
+                    if (result.comments.isNotEmpty) ...[
+                      const SizedBox(height: 22),
+                      _comments(dark),
+                    ],
+                    const SizedBox(height: 22),
+                    _queueScope(() => _formatSection(dark)),
+                    const SizedBox(height: 20),
+                    _prioritySection(dark),
+                    const SizedBox(height: 20),
+                    _scheduleSection(dark),
+                    const SizedBox(height: 20),
+                    _queueScope(_actionRow),
+                  ],
                 ),
               ),
             ],
@@ -299,6 +301,10 @@ class _ResultScreenState extends State<ResultScreen> {
       ),
     );
   }
+
+  /// Rebuilds only this slice when the queue reports progress.
+  Widget _queueScope(Widget Function() build) =>
+      ListenableBuilder(listenable: widget.manager, builder: (_, __) => build());
 
   // ---------------------------------------------------------------- preview
 
@@ -314,7 +320,10 @@ class _ResultScreenState extends State<ResultScreen> {
           fit: BoxFit.contain, errorBuilder: (_, e, s) => _placeholder(dark));
     } else if (r.thumbnail != null && r.thumbnail!.isNotEmpty) {
       child = Image.network(r.thumbnail!,
-          fit: BoxFit.cover, errorBuilder: (_, e, s) => _placeholder(dark));
+          fit: BoxFit.cover,
+          cacheWidth: 1080,
+          filterQuality: FilterQuality.low,
+          errorBuilder: (_, e, s) => _placeholder(dark));
     } else {
       child = _placeholder(dark);
     }
@@ -944,6 +953,8 @@ class _SlideShowState extends State<_SlideShow> {
           onPageChanged: (i) => setState(() => _page = i),
           itemBuilder: (_, i) => Image.network(
             widget.images[i],
+            cacheWidth: 1080,
+            filterQuality: FilterQuality.low,
             fit: BoxFit.contain,
             errorBuilder: (_, e, s) => const Center(
               child: Icon(Icons.broken_image_outlined, size: 32, color: ZavColors.accent),
@@ -1007,6 +1018,13 @@ class _VideoPreviewState extends State<_VideoPreview> {
   bool _dragging = false;
   bool _fill = false;
 
+  /// Controls fade out a few seconds into playback and come back on any tap.
+  /// Before this they sat on screen forever, eating a strip of the video.
+  bool _controls = true;
+  bool _wasPlaying = false;
+  Timer? _hideTimer;
+  static const _idle = Duration(seconds: 3);
+
   Future<void> _init() async {
     try {
       final vc = VideoPlayerController.networkUrl(Uri.parse(widget.url));
@@ -1022,17 +1040,55 @@ class _VideoPreviewState extends State<_VideoPreview> {
         _ready = true;
       });
       await vc.play();
+      _armHide();
     } catch (_) {
       if (mounted) setState(() => _failed = true);
     }
   }
 
+  /// The controller ticks every frame; only react when play/pause flips, so
+  /// this listener never triggers a rebuild by itself.
   void _onTick() {
-    if (_mounted && _vc != null && !_dragging) setState(() {});
+    final vc = _vc;
+    if (vc == null || !mounted) return;
+    final playing = vc.value.isPlaying;
+    if (playing == _wasPlaying) return;
+    _wasPlaying = playing;
+    if (playing) {
+      _armHide();
+    } else {
+      _hideTimer?.cancel();
+      if (!_controls) setState(() => _controls = true);
+    }
+  }
+
+  void _armHide() {
+    _hideTimer?.cancel();
+    if (_dragging) return;
+    _hideTimer = Timer(_idle, () {
+      if (!mounted || _dragging) return;
+      if (_vc?.value.isPlaying != true) return;
+      setState(() => _controls = false);
+    });
+  }
+
+  /// Pulls the controls back and restarts the idle timer when playing.
+  void _showControls() {
+    if (!_controls) setState(() => _controls = true);
+    if (_vc?.value.isPlaying ?? false) _armHide();
+  }
+
+  void _onVideoTap() {
+    if (!_controls) {
+      _showControls();
+      return;
+    }
+    _togglePlay();
   }
 
   Widget _ctrl(IconData icon, VoidCallback onTap, {String? tooltip}) {
     final button = GestureDetector(
+      onTapDown: (_) => _showControls(),
       onTap: onTap,
       behavior: HitTestBehavior.opaque,
       child: Padding(
@@ -1043,16 +1099,9 @@ class _VideoPreviewState extends State<_VideoPreview> {
     return tooltip == null ? button : Tooltip(message: tooltip, child: button);
   }
 
-  bool get _mounted {
-    try {
-      return mounted;
-    } catch (_) {
-      return false;
-    }
-  }
-
   @override
   void dispose() {
+    _hideTimer?.cancel();
     _vc?.removeListener(_onTick);
     _vc?.dispose();
     super.dispose();
@@ -1064,18 +1113,22 @@ class _VideoPreviewState extends State<_VideoPreview> {
     if (vc.value.position >= vc.value.duration) {
       await vc.seekTo(Duration.zero);
       await vc.play();
+      _showControls();
       return;
     }
     if (vc.value.isPlaying) {
       await vc.pause();
+      _showControls();
     } else {
       await vc.play();
+      _showControls();
     }
   }
 
   Future<void> _skip(Duration delta) async {
     final vc = _vc;
     if (vc == null) return;
+    _showControls();
     final target = vc.value.position + delta;
     final clamped = target < Duration.zero
         ? Duration.zero
@@ -1086,6 +1139,7 @@ class _VideoPreviewState extends State<_VideoPreview> {
   Future<void> _toggleMute() async {
     final vc = _vc;
     if (vc == null) return;
+    _showControls();
     final next = !_muted;
     setState(() => _muted = next);
     await vc.setVolume(next ? 0 : _volume);
@@ -1115,150 +1169,186 @@ class _VideoPreviewState extends State<_VideoPreview> {
   Widget build(BuildContext context) {
     final vc = _vc;
     if (_ready && vc != null) {
-      final value = vc.value;
-      final duration = value.duration;
-      final position = value.position > duration ? duration : value.position;
-      final maxMs = duration.inMilliseconds <= 0 ? 1.0 : duration.inMilliseconds.toDouble();
-      final posMs = position.inMilliseconds.toDouble().clamp(0.0, maxMs);
-
       return Container(
         color: Colors.black,
-        child: Column(
-          children: [
-            Expanded(
-              child: GestureDetector(
-                onTap: _togglePlay,
-                child: Stack(
-                  alignment: Alignment.center,
-                  children: [
-                    Center(
-                      child: SizedBox.expand(
-                        child: FittedBox(
-                          fit: _fill ? BoxFit.cover : BoxFit.contain,
-                          child: SizedBox(
-                            width: value.size.width <= 0 ? 1280 : value.size.width,
-                            height: value.size.height <= 0 ? 720 : value.size.height,
-                            child: VideoPlayer(vc),
-                          ),
-                        ),
-                      ),
-                    ),
-                    if (value.isBuffering)
-                      const SizedBox(
-                        width: 26,
-                        height: 26,
-                        child: CircularProgressIndicator(
-                            strokeWidth: 2, color: Colors.white),
-                      ),
-                    if (!value.isPlaying && !value.isBuffering)
-                      Container(
-                        width: 56,
-                        height: 56,
-                        decoration: BoxDecoration(
-                          color: ZavColors.accent,
-                          border: Border.all(color: Colors.white, width: 2),
-                        ),
-                        child: Icon(
-                          position >= duration && duration > Duration.zero
-                              ? Icons.replay
-                              : Icons.play_arrow,
-                          size: 32,
-                          color: Colors.white,
-                        ),
-                      ),
-                  ],
-                ),
-              ),
-            ),
-            Container(
-              color: Colors.black.withValues(alpha: 0.85),
-              padding: const EdgeInsets.fromLTRB(6, 2, 6, 6),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  // Seek bar — drag to scrub, tap to jump.
-                  SliderTheme(
-                    data: SliderTheme.of(context).copyWith(
-                      trackHeight: 3,
-                      thumbShape:
-                          const RoundSliderThumbShape(enabledThumbRadius: 6),
-                      overlayShape:
-                          const RoundSliderOverlayShape(overlayRadius: 12),
-                      activeTrackColor: ZavColors.accent,
-                      inactiveTrackColor: Colors.white24,
-                      thumbColor: Colors.white,
-                      overlayColor: ZavColors.accent.withValues(alpha: 0.2),
-                    ),
-                    child: Slider(
-                      value: posMs,
-                      max: maxMs,
-                      onChangeStart: (_) => setState(() => _dragging = true),
-                      onChanged: (v) async {
-                        setState(() => _dragging = true);
-                        await vc.seekTo(Duration(milliseconds: v.round()));
-                      },
-                      onChangeEnd: (_) => setState(() => _dragging = false),
-                    ),
-                  ),
-                  Row(
+        child: ValueListenableBuilder<VideoPlayerValue>(
+          valueListenable: vc,
+          builder: (context, value, _) {
+            final duration = value.duration;
+            final position = value.position > duration ? duration : value.position;
+            final maxMs =
+                duration.inMilliseconds <= 0 ? 1.0 : duration.inMilliseconds.toDouble();
+            final posMs = position.inMilliseconds.toDouble().clamp(0.0, maxMs);
+
+            return Stack(
+              fit: StackFit.expand,
+              children: [
+                GestureDetector(
+                  onTap: _onVideoTap,
+                  child: Stack(
+                    alignment: Alignment.center,
                     children: [
-                      _ctrl(
-                        value.isPlaying ? Icons.pause : Icons.play_arrow,
-                        _togglePlay,
-                        tooltip: value.isPlaying ? 'Pause' : 'Play',
-                      ),
-                      _ctrl(Icons.replay_10, () => _skip(const Duration(seconds: -10)),
-                          tooltip: 'Mundur 10 detik'),
-                      _ctrl(Icons.forward_10, () => _skip(const Duration(seconds: 10)),
-                          tooltip: 'Maju 10 detik'),
-                      Padding(
-                        padding: const EdgeInsets.symmetric(horizontal: 4),
-                        child: Text(
-                          '${_time(position)} / ${_time(duration)}',
-                          style: const TextStyle(
-                              fontFamily: 'DMMono',
-                              fontSize: 9.5,
-                              color: Colors.white),
-                        ),
-                      ),
-                      const Spacer(),
-                      _ctrl(
-                        _muted || _volume == 0
-                            ? Icons.volume_off
-                            : (_volume < 0.5 ? Icons.volume_down : Icons.volume_up),
-                        _toggleMute,
-                        tooltip: _muted ? 'Nyalakan suara' : 'Bisukan',
-                      ),
-                      SizedBox(
-                        width: 74,
-                        child: SliderTheme(
-                          data: SliderTheme.of(context).copyWith(
-                            trackHeight: 2,
-                            thumbShape:
-                                const RoundSliderThumbShape(enabledThumbRadius: 4),
-                            overlayShape:
-                                const RoundSliderOverlayShape(overlayRadius: 8),
-                            activeTrackColor: Colors.white,
-                            inactiveTrackColor: Colors.white24,
-                            thumbColor: ZavColors.accent,
-                          ),
-                          child: Slider(
-                            value: _muted ? 0 : _volume,
-                            onChanged: _setVolume,
+                      Center(
+                        child: SizedBox.expand(
+                          child: FittedBox(
+                            fit: _fill ? BoxFit.cover : BoxFit.contain,
+                            child: SizedBox(
+                              width: value.size.width <= 0 ? 1280 : value.size.width,
+                              height: value.size.height <= 0 ? 720 : value.size.height,
+                              child: VideoPlayer(vc),
+                            ),
                           ),
                         ),
                       ),
-                      _ctrl(Icons.crop_free, () => setState(() {
-                        // Toggle between "fit" (contain) and "fill" by flipping
-                        // the aspect handling on the next build.
-                        _fill = !_fill;
-                      }), tooltip: 'Isi layar / pas layar'),
+                      if (value.isBuffering)
+                        const SizedBox(
+                          width: 26,
+                          height: 26,
+                          child: CircularProgressIndicator(
+                              strokeWidth: 2, color: Colors.white),
+                        ),
+                      if (!value.isPlaying && !value.isBuffering)
+                        Container(
+                          width: 56,
+                          height: 56,
+                          decoration: BoxDecoration(
+                            color: ZavColors.accent,
+                            border: Border.all(color: Colors.white, width: 2),
+                          ),
+                          child: Icon(
+                            position >= duration && duration > Duration.zero
+                                ? Icons.replay
+                                : Icons.play_arrow,
+                            size: 32,
+                            color: Colors.white,
+                          ),
+                        ),
                     ],
                   ),
-                ],
-              ),
-            ),
-          ],
+                ),
+                // Overlay, not a column row: fading it out must not resize the
+                // video. Hidden controls also stop swallowing taps.
+                Positioned(
+                  left: 0,
+                  right: 0,
+                  bottom: 0,
+                  child: AnimatedOpacity(
+                    opacity: _controls ? 1 : 0,
+                    duration: const Duration(milliseconds: 160),
+                    curve: Curves.easeOut,
+                    child: IgnorePointer(
+                      ignoring: !_controls,
+                      child: Container(
+                        color: Colors.black.withValues(alpha: 0.85),
+                        padding: const EdgeInsets.fromLTRB(6, 2, 6, 6),
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            // Seek bar — drag to scrub, tap to jump.
+                            SliderTheme(
+                              data: SliderTheme.of(context).copyWith(
+                                trackHeight: 3,
+                                thumbShape: const RoundSliderThumbShape(
+                                    enabledThumbRadius: 6),
+                                overlayShape:
+                                    const RoundSliderOverlayShape(overlayRadius: 12),
+                                activeTrackColor: ZavColors.accent,
+                                inactiveTrackColor: Colors.white24,
+                                thumbColor: Colors.white,
+                                overlayColor:
+                                    ZavColors.accent.withValues(alpha: 0.2),
+                              ),
+                              child: Slider(
+                                value: posMs,
+                                max: maxMs,
+                                onChangeStart: (_) {
+                                  _hideTimer?.cancel();
+                                  setState(() => _dragging = true);
+                                },
+                                onChanged: (v) async {
+                                  if (!_dragging) setState(() => _dragging = true);
+                                  await vc.seekTo(
+                                      Duration(milliseconds: v.round()));
+                                },
+                                onChangeEnd: (_) {
+                                  setState(() => _dragging = false);
+                                  _armHide();
+                                },
+                              ),
+                            ),
+                            Row(
+                              children: [
+                                _ctrl(
+                                  value.isPlaying ? Icons.pause : Icons.play_arrow,
+                                  _togglePlay,
+                                  tooltip: value.isPlaying ? 'Pause' : 'Play',
+                                ),
+                                _ctrl(
+                                    Icons.replay_10,
+                                    () => _skip(const Duration(seconds: -10)),
+                                    tooltip: 'Mundur 10 detik'),
+                                _ctrl(
+                                    Icons.forward_10,
+                                    () => _skip(const Duration(seconds: 10)),
+                                    tooltip: 'Maju 10 detik'),
+                                Padding(
+                                  padding:
+                                      const EdgeInsets.symmetric(horizontal: 4),
+                                  child: Text(
+                                    '${_time(position)} / ${_time(duration)}',
+                                    style: const TextStyle(
+                                        fontFamily: 'DMMono',
+                                        fontSize: 9.5,
+                                        color: Colors.white),
+                                  ),
+                                ),
+                                const Spacer(),
+                                _ctrl(
+                                  _muted || _volume == 0
+                                      ? Icons.volume_off
+                                      : (_volume < 0.5
+                                          ? Icons.volume_down
+                                          : Icons.volume_up),
+                                  _toggleMute,
+                                  tooltip: _muted ? 'Nyalakan suara' : 'Bisukan',
+                                ),
+                                SizedBox(
+                                  width: 74,
+                                  child: SliderTheme(
+                                    data: SliderTheme.of(context).copyWith(
+                                      trackHeight: 2,
+                                      thumbShape: const RoundSliderThumbShape(
+                                          enabledThumbRadius: 4),
+                                      overlayShape: const RoundSliderOverlayShape(
+                                          overlayRadius: 8),
+                                      activeTrackColor: Colors.white,
+                                      inactiveTrackColor: Colors.white24,
+                                      thumbColor: ZavColors.accent,
+                                    ),
+                                    child: Slider(
+                                      value: _muted ? 0 : _volume,
+                                      onChanged: (v) {
+                                        _showControls();
+                                        _setVolume(v);
+                                      },
+                                    ),
+                                  ),
+                                ),
+                                _ctrl(Icons.crop_free, () {
+                                  _showControls();
+                                  setState(() => _fill = !_fill);
+                                }, tooltip: 'Isi layar / pas layar'),
+                              ],
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            );
+          },
         ),
       );
     }
@@ -1268,8 +1358,12 @@ class _VideoPreviewState extends State<_VideoPreview> {
         fit: StackFit.expand,
         children: [
           if (widget.poster != null && widget.poster!.isNotEmpty)
-            Image.network(widget.poster!, fit: BoxFit.cover,
-                errorBuilder: (_, e, s) => Container(color: Colors.black12))
+            Image.network(
+              widget.poster!,
+              fit: BoxFit.cover,
+              cacheWidth: 1080,
+              errorBuilder: (_, e, s) => Container(color: Colors.black12),
+            )
           else
             Container(color: Colors.black12),
           Container(color: Colors.black.withValues(alpha: 0.28)),
@@ -1285,7 +1379,8 @@ class _VideoPreviewState extends State<_VideoPreview> {
                       color: ZavColors.accent,
                       border: Border.all(color: Colors.white, width: 2),
                     ),
-                    child: const Icon(Icons.play_arrow, size: 34, color: Colors.white),
+                    child: const Icon(Icons.play_arrow,
+                        size: 34, color: Colors.white),
                   ),
           ),
         ],

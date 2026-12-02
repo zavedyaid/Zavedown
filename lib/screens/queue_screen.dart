@@ -118,7 +118,9 @@ class QueueScreen extends StatelessWidget {
           )
         : switch (task.status) {
             TaskStatus.queued => ('MENUNGGU', ZavColors.mutedFg),
-            TaskStatus.downloading => ('MENGUNDUH', ZavColors.accent),
+            // "Mengunduh audio" / "Menggabung suara" for a YouTube HD download.
+            TaskStatus.downloading =>
+              ((task.stage ?? 'Mengunduh').toUpperCase(), ZavColors.accent),
             TaskStatus.done => ('SELESAI', ZavColors.ok),
             TaskStatus.error => ('GAGAL', ZavColors.warn),
             TaskStatus.canceled => ('DIBATALKAN', ZavColors.mutedFg),
@@ -176,7 +178,9 @@ class QueueScreen extends StatelessWidget {
               valueColor: const AlwaysStoppedAnimation(ZavColors.accent),
             ),
             const SizedBox(height: 4),
-            Text('${p?.receivedLabel ?? '0 B'} / ${p?.totalLabel ?? '?'}',
+            Text(
+                '${p?.receivedLabel ?? '0 B'} / ${p?.totalLabel ?? '?'}'
+                '${task.stage == null ? '' : ' · ${task.stage}'}',
                 style: const TextStyle(fontFamily: 'DMMono', fontSize: 10)),
           ],
           if (task.status == TaskStatus.error && task.error != null) ...[

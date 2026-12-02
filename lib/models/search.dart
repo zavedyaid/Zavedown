@@ -11,6 +11,39 @@ enum SearchKind {
       };
 }
 
+/// Which source the user asked for — the platform chips on the search screen.
+/// [all] asks every source that has an anonymous endpoint for the current kind.
+enum SearchPlatform {
+  all('Semua'),
+  tiktok('TikTok'),
+  youtube('YouTube'),
+  pinterest('Pinterest'),
+  photo('Foto'),
+  audio('Audio');
+
+  const SearchPlatform(this.label);
+  final String label;
+
+  /// Whether a source key (`tiktok`, `youtube`, `pinterest`, `photo`, `audius`)
+  /// is allowed under this filter.
+  bool allows(String key) {
+    switch (this) {
+      case SearchPlatform.all:
+        return true;
+      case SearchPlatform.tiktok:
+        return key == 'tiktok';
+      case SearchPlatform.youtube:
+        return key == 'youtube';
+      case SearchPlatform.pinterest:
+        return key == 'pinterest';
+      case SearchPlatform.photo:
+        return key == 'photo';
+      case SearchPlatform.audio:
+        return key == 'audius';
+    }
+  }
+}
+
 /// One row in the search results. Tapping it either resolves a page URL through
 /// the normal engine (video/audio) or opens the picture directly (photo).
 class SearchHit {

@@ -87,8 +87,24 @@ class InvidiousProvider implements DownloadProvider {
         ? (json['adaptiveFormats'] as List).whereType<Map>().toList()
         : const <Map>[];
 
+    // Audio track first: m4a (plays everywhere on Android), best bitrate. It is
+    // the track paired with every video-only stream below.
+    final audios = adaptive.where((f) {
+      final type = (_text(f['type']) ?? '').toLowerCase();
+      return type.startsWith('audio/') && _text(f['url']) != null;
+    }).toList();
+    audios.sort((a, b) {
+      final aM4a = _text(a['container']) == 'm4a' ? 1 : 0;
+      final bM4a = _text(b['container']) == 'm4a' ? 1 : 0;
+      if (aM4a != bM4a) return bM4a.compareTo(aM4a);
+      return _int(b['bitrate']).compareTo(_int(a['bitrate']));
+    });
+    final bestAudio = audios.isEmpty ? null : audios.first;
+    final bestAudioUrl = bestAudio == null ? null : _text(bestAudio['url']);
+
     if (downloads.isEmpty) {
-      // Video-only tracks, mp4/avc1 preferred, best first.
+      // Video-only tracks, avc1/mp4 preferred (muxable with the AAC track),
+      // best first; the downloader remuxes each one with [bestAudioUrl].
       final videos = adaptive.where((f) {
         final type = (_text(f['type']) ?? '').toLowerCase();
         return type.startsWith('video/mp4') && _text(f['url']) != null;
@@ -101,33 +117,27 @@ class InvidiousProvider implements DownloadProvider {
         if (height > 0 && !seen.add(height)) continue;
         final label = height > 0 ? '${height}p' : (_text(f['qualityLabel']) ?? 'MP4');
         downloads.add(DownloadOption(
-          label: 'Video $label · tanpa audio',
+          label: bestAudioUrl == null
+              ? 'Video $label · tanpa audio'
+              : 'Video $label · gabung suara',
           url: _text(f['url'])!,
           quality: height >= 720 ? 'hd' : 'sd',
           format: 'MP4',
+          audioUrl: bestAudioUrl,
+          audioFormat: bestAudio == null
+              ? null
+              : (_text(bestAudio['container']) == 'm4a' ? 'M4A' : 'WEBM'),
         ));
         if (seen.length >= 4) break;
       }
     }
 
-    // Audio track: m4a first (plays everywhere on Android), best bitrate.
-    final audios = adaptive.where((f) {
-      final type = (_text(f['type']) ?? '').toLowerCase();
-      return type.startsWith('audio/') && _text(f['url']) != null;
-    }).toList();
-    audios.sort((a, b) {
-      final aM4a = _text(a['container']) == 'm4a' ? 1 : 0;
-      final bM4a = _text(b['container']) == 'm4a' ? 1 : 0;
-      if (aM4a != bM4a) return bM4a.compareTo(aM4a);
-      return _int(b['bitrate']).compareTo(_int(a['bitrate']));
-    });
-    if (audios.isNotEmpty) {
-      final a = audios.first;
-      final kbps = (_int(a['bitrate']) / 1000).round();
-      final m4a = _text(a['container']) == 'm4a';
+    if (bestAudio != null) {
+      final kbps = (_int(bestAudio['bitrate']) / 1000).round();
+      final m4a = _text(bestAudio['container']) == 'm4a';
       downloads.add(DownloadOption(
         label: kbps > 0 ? 'Audio · ${m4a ? 'M4A' : 'WEBM'} ${kbps}kbps' : 'Audio',
-        url: _text(a['url'])!,
+        url: _text(bestAudio['url'])!,
         quality: 'audio',
         format: m4a ? 'M4A' : 'WEBM',
       ));

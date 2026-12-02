@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import '../models/media.dart';
 import 'http_client.dart';
+import 'providers/instagram.dart';
 import 'providers/youtube.dart';
 
 /// Fills the gaps a resolver leaves behind: the channel avatar, extra counters
@@ -30,6 +31,8 @@ class MediaEnricher {
       switch (result.platform) {
         case 'youtube':
           return await _youtube(result);
+        case 'instagram':
+          return await _instagram(result);
         default:
           return result;
       }
@@ -59,16 +62,106 @@ class MediaEnricher {
     return applyInvidious(r, video, comments);
   }
 
+  // -------------------------------------------------------------- instagram ---
+
+  /// Instagram is resolved by another source first (siputzx), which returns the
+  /// media but not who posted it. The captioned embed page carries the account,
+  /// the profile picture and a couple of preview comments; the media comments
+  /// endpoint is tried on top and may answer without a login.
+  Future<MediaResult> _instagram(MediaResult r) async {
+    final code = InstagramProvider.shortcode(r.sourceUrl ?? '');
+    if (code == null) return r;
+
+    var identity = const EmbedIdentity();
+    try {
+      final res = await getUrl(
+        'https://www.instagram.com/p/$code/embed/captioned/',
+        headers: browserHeaders(referer: 'https://www.instagram.com/'),
+        timeout: _timeout,
+      );
+      if (res.statusCode == 200) {
+        identity = InstagramProvider.parseEmbed(
+          utf8.decode(res.bodyBytes, allowMalformed: true),
+        );
+      }
+    } catch (_) {}
+
+    final hasAvatar = r.authorAvatar != null && r.authorAvatar!.isNotEmpty;
+    final hasHandle = (r.authorHandle ?? '').isNotEmpty;
+    var out = r.copyWith(
+      author: r.author ?? identity.username,
+      authorHandle: hasHandle
+          ? r.authorHandle
+          : (identity.username == null ? null : '@${identity.username}'),
+      authorAvatar: hasAvatar ? r.authorAvatar : identity.avatar,
+    );
+
+    if (out.comments.isEmpty) {
+      final fetched = await _instagramComments(identity.mediaId);
+      final comments = fetched.isNotEmpty ? fetched : identity.comments;
+      if (comments.isNotEmpty) out = out.copyWith(comments: comments);
+    }
+
+    final known = out.stats?.comments ?? 0;
+    if (known == 0 && identity.commentCount > 0) {
+      out = out.copyWith(
+        stats: MediaStats(
+          views: out.stats?.views,
+          likes: out.stats?.likes,
+          comments: identity.commentCount,
+          shares: out.stats?.shares,
+          saves: out.stats?.saves,
+        ),
+      );
+    }
+    return out;
+  }
+
+  Future<List<MediaComment>> _instagramComments(String? mediaId) async {
+    if (mediaId == null || mediaId.isEmpty) return const [];
+    final json = await _tryJson(
+      'https://i.instagram.com/api/v1/media/$mediaId/comments/'
+      '?can_support_threading=true&permalink_enabled=false',
+      headers: {
+        ...browserHeaders(),
+        'x-ig-app-id': '936619743392459',
+        'Accept': 'application/json',
+      },
+    );
+    final list = json?['comments'];
+    if (list is! List) return const [];
+    final out = <MediaComment>[];
+    for (final raw in list) {
+      if (raw is! Map) continue;
+      final text = _text(raw['text']);
+      if (text == null) continue;
+      final user = raw['user'];
+      out.add(MediaComment(
+        text: text,
+        author: user is Map ? _text(user['username']) ?? 'instagram' : 'instagram',
+        handle: user is Map ? _text(user['username']) : null,
+        avatar: user is Map ? _text(user['profile_pic_url']) : null,
+        likes: _int(raw['comment_like_count']),
+      ));
+    }
+    out.sort((a, b) => b.likes.compareTo(a.likes));
+    return out.take(20).toList();
+  }
+
   Future<List<MediaComment>> _comments(String id) async {
     final json = await _tryJson('$invidiousBase/api/v1/comments/$id?sort_by=top');
     return parseComments(json);
   }
 
-  Future<Map<String, dynamic>?> _tryJson(String url) async {
+  Future<Map<String, dynamic>?> _tryJson(
+    String url, {
+    Map<String, String>? headers,
+  }) async {
     try {
       final res = await getUrl(
         url,
-        headers: browserHeaders(extra: {'Accept': 'application/json'}),
+        headers: headers ??
+            browserHeaders(extra: {'Accept': 'application/json'}),
         timeout: _timeout,
       );
       if (res.statusCode != 200) return null;

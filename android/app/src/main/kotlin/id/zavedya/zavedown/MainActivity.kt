@@ -13,9 +13,10 @@ import java.io.File
 import java.util.concurrent.Executors
 
 /**
- * Hosts the slide -> video encoder channel. Encoding takes seconds to a minute,
- * so it never runs on the UI thread; the channel result is posted back to the
- * main looper once the MP4 is written.
+ * Hosts the two media channels: slide -> video encoding (MediaCodec) and
+ * video+audio remuxing (MediaMuxer). Both take seconds to a minute, so they
+ * never run on the UI thread; every channel result is posted back to the main
+ * looper once the file is written.
  */
 class MainActivity : FlutterActivity() {
 
@@ -46,6 +47,31 @@ class MainActivity : FlutterActivity() {
                     } catch (t: Throwable) {
                         main.post {
                             result.error("encode-failed", t.message ?: t.toString(), null)
+                        }
+                    }
+                }
+            }
+
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, MUX_CHANNEL)
+            .setMethodCallHandler { call, result ->
+                if (call.method != "remux") {
+                    result.notImplemented()
+                    return@setMethodCallHandler
+                }
+                val video = call.argument<String>("video")
+                val audio = call.argument<String>("audio")
+                val output = call.argument<String>("output")
+                if (video.isNullOrEmpty() || audio.isNullOrEmpty() || output.isNullOrEmpty()) {
+                    result.error("bad-args", "video/audio/output kosong", null)
+                    return@setMethodCallHandler
+                }
+                worker.execute {
+                    try {
+                        MediaMux.remux(video, audio, output)
+                        main.post { result.success(output) }
+                    } catch (t: Throwable) {
+                        main.post {
+                            result.error("mux-failed", t.message ?: t.toString(), null)
                         }
                     }
                 }
@@ -126,6 +152,7 @@ class MainActivity : FlutterActivity() {
 
     companion object {
         private const val CHANNEL = "id.zavedya.zavedown/slideshow"
+        private const val MUX_CHANNEL = "id.zavedya.zavedown/mux"
         private const val PICK_CHANNEL = "id.zavedya.zavedown/picker"
         private const val REQ_PICK = 4711
     }
