@@ -19,6 +19,10 @@ import 'package:zavedown/services/downloader.dart';
 const _video = String.fromEnvironment('MUX_VIDEO');
 const _audio = String.fromEnvironment('MUX_AUDIO');
 
+/// Total bytes of both source streams. A file noticeably smaller means one
+/// download was cut short (a half video still muxes "fine", just silently).
+const _sourceBytes = int.fromEnvironment('MUX_BYTES');
+
 void main() {
   IntegrationTestWidgetsFlutterBinding.ensureInitialized();
 
@@ -67,6 +71,11 @@ void main() {
       expect(size, greaterThan(1024));
       expect(ascii.contains('avc1'), isTrue, reason: 'track video hilang');
       expect(ascii.contains('mp4a'), isTrue, reason: 'track audio hilang');
+      if (_sourceBytes > 0) {
+        // Both streams must be in there whole, not just the first few MB.
+        expect(size, greaterThan((_sourceBytes * 0.95).round()),
+            reason: 'hasil gabung lebih kecil dari sumber — unduhan terpotong');
+      }
       // A dropped audio track leaves a "-audio" sidecar behind instead.
       expect(
         File('${file.parent.path}/mux test-mux-test-audio.m4a').existsSync(),
