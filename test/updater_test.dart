@@ -1,3 +1,6 @@
+import 'dart:convert';
+import 'dart:io';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:zavedown/services/updater.dart';
 
@@ -140,5 +143,30 @@ void main() {
     expect(Updater.compareVersions('v1.8.0', '1.7.9'), greaterThan(0));
     expect(Updater.compareVersions('1.10.0', '1.9.0'), greaterThan(0));
     expect(Updater.parseVersion('nope'), isNull);
+  });
+
+  // The manifest the v1.8.0 release actually published. Both stuck phones
+  // (1.6.0 and 1.7.0) must see the update, on every ABI.
+  test('real 1.8.0 manifest upgrades both 1.6.0 and 1.7.0 installs', () {
+    final raw = jsonDecode(File('test/fixtures/latest-1.8.0.json').readAsStringSync())
+        as Map<String, dynamic>;
+    final info = UpdateInfo.fromJson(raw);
+
+    for (final abi in const ['arm64-v8a', 'armeabi-v7a', 'x86_64']) {
+      Updater.abiOverride = abi;
+      final split = info.forThisDevice!.versionCode;
+      for (final name in const ['1.6.0', '1.7.0']) {
+        expect(
+          Updater.isNewer(info, installedName: name, installedCode: split - 100),
+          isTrue,
+          reason: '$abi: installed $name harus lihat update',
+        );
+      }
+      expect(
+        Updater.isNewer(info, installedName: '1.8.0', installedCode: split),
+        isFalse,
+        reason: '$abi: 1.8.0 sudah terbaru',
+      );
+    }
   });
 }

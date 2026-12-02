@@ -1,0 +1,11 @@
+{
+  "versionCode": 10800,
+  "versionName": "1.8.0",
+  "apkUrl": "https://github.com/zavedyaid/zavedown/releases/latest/download/zavedown.apk",
+  "sha256": "9f1008b63cd5e13062ab84b2f3e459219e08c3ae88dd6ae07fe0904037585f4b",
+  "abis": {
+    "arm64-v8a": { "url": "https://github.com/zavedyaid/zavedown/releases/latest/download/zavedown-arm64-v8a.apk", "sha256": "9f1008b63cd5e13062ab84b2f3e459219e08c3ae88dd6ae07fe0904037585f4b", "versionCode": 12800 },
+    "armeabi-v7a": { "url": "https://github.com/zavedyaid/zavedown/releases/latest/download/zavedown-armeabi-v7a.apk", "sha256": "ff5a1232610fc46be64a29ed769cc42b1c363da7cc3e393485b093d850d4e9cd", "versionCode": 11800 },
+    "x86_64": { "url": "https://github.com/zavedyaid/zavedown/releases/latest/download/zavedown-x86_64.apk", "sha256": "7618a76fab82794ee3c54820b8fc82baf45a5a04b2f2fa4a412ea73455e92077", "versionCode": 14800 }
+  }
+}
