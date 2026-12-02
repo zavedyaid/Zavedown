@@ -278,6 +278,76 @@ void main() {
     expect(info.bytesFor(12804), 20000000);
   });
 
+  // CI publishes a delta for each of the last few releases, so a user who
+  // skipped a version still downloads ~2 MB instead of the whole APK.
+  test('several deltas: the one matching the installed build is used', () {
+    Updater.abiOverride = 'arm64-v8a';
+    final info = UpdateInfo.fromJson(<String, dynamic>{
+      'versionCode': 10806,
+      'versionName': '1.8.6',
+      'apkUrl': 'https://example.test/zavedown.apk',
+      'sha256': 'apk',
+      'size': 20000000,
+      'abis': {
+        'arm64-v8a': {
+          'url': 'https://example.test/zavedown-arm64-v8a.apk',
+          'sha256': 'apk-arm64',
+          'versionCode': 12806,
+          'size': 20000000,
+          'patches': [
+            {
+              'url': 'https://example.test/from-12805.bsdiff',
+              'sha256': 'd5',
+              'size': 2100000,
+              'fromVersionCode': 12805,
+            },
+            {
+              'url': 'https://example.test/from-12804.bsdiff',
+              'sha256': 'd4',
+              'size': 2400000,
+              'fromVersionCode': 12804,
+            },
+          ],
+        },
+      },
+    });
+
+    expect(info.patchFor(12805)!.url, endsWith('from-12805.bsdiff'));
+    expect(info.bytesFor(12805), 2100000);
+    expect(info.patchFor(12804)!.url, endsWith('from-12804.bsdiff'));
+    expect(info.bytesFor(12804), 2400000);
+    // Not the build any delta was made from: full APK.
+    expect(info.patchApplies(12803), isFalse);
+    expect(info.bytesFor(12803), 20000000);
+    // `patch` still points at the newest base for old clients.
+    expect(info.forThisDevice!.patch!.fromVersionCode, 12805);
+  });
+
+  // Manifests from 1.8.5 and earlier have one `patch` object; reading both
+  // shapes must not duplicate the delta.
+  test('legacy single patch is merged into the patches list once', () {
+    Updater.abiOverride = 'arm64-v8a';
+    final info = UpdateInfo.fromJson(<String, dynamic>{
+      'versionCode': 10805,
+      'versionName': '1.8.5',
+      'apkUrl': 'https://example.test/zavedown.apk',
+      'sha256': 'apk',
+      'abis': {
+        'arm64-v8a': {
+          'url': 'https://example.test/zavedown-arm64-v8a.apk',
+          'versionCode': 12805,
+          'patches': [
+            {'url': 'https://example.test/a.bsdiff', 'size': 10, 'fromVersionCode': 12804},
+          ],
+          'patch': {'url': 'https://example.test/a.bsdiff', 'size': 10, 'fromVersionCode': 12804},
+        },
+      },
+    });
+
+    expect(info.forThisDevice!.patches, hasLength(1));
+    expect(info.patchApplies(12804), isTrue);
+  });
+
   // The manifest the v1.8.0 release actually published. Both stuck phones
   // (1.6.0 and 1.7.0) must see the update, on every ABI.
   test('real 1.8.0 manifest upgrades both 1.6.0 and 1.7.0 installs', () {

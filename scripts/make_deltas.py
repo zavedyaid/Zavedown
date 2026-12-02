@@ -1,16 +1,23 @@
 #!/usr/bin/env python3
-"""Build per-ABI bsdiff deltas between the previous release and this build.
+"""Build per-ABI bsdiff deltas between earlier releases and this build.
 
 The app applies the delta to the APK it is installed from (see
 ``lib/services/apk_patch.dart``), so a Flutter rebuild that only changes a few
 MB of a ~20 MB APK costs the user ~2 MB instead of the whole package.
 
+One delta per previous release is published, so a user who skipped a version
+still downloads a small patch instead of the full APK. Every ABI lists the
+deltas that could be built; the app picks the one whose ``fromVersionCode``
+matches the APK that is actually installed.
+
 Usage (from the repo root, after ``flutter build apk`` has staged ``dist/``)::
 
-    python3 scripts/make_deltas.py --prev v1.8.4 --repo owner/repo --dist dist
+    python3 scripts/make_deltas.py --prev v1.8.4 --prev v1.8.3 \
+        --repo owner/repo --dist dist
 
-Prints ``{abi: {url, sha256, size, fromVersionCode}}`` as JSON on stdout; an ABI
-without a usable patch is simply absent, and the app falls back to the full APK.
+Prints ``{abi: [{url, sha256, size, fromVersionCode}, ...]}`` as JSON on
+stdout; newest base first. An ABI without a usable patch is simply absent, and
+the app falls back to the full APK.
 """
 from __future__ import annotations
 
@@ -43,7 +50,7 @@ def download(url: str, path: str) -> bool:
     """Fetch ``url`` into ``path``; False when it does not exist (404)."""
     req = urllib.request.Request(url, headers={"User-Agent": "zavedown-ci"})
     try:
-        with urllib.request.urlopen(req, timeout=120) as res:
+        with urllib.request.urlopen(req, timeout=180) as res:
             with open(path, "wb") as out:
                 shutil.copyfileobj(res, out)
         return True
@@ -83,7 +90,9 @@ def bsdiff(old: str, new: str, out: str) -> bool:
 
 def main() -> int:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--prev", required=True, help="previous release tag, e.g. v1.8.4")
+    ap.add_argument("--prev", required=True, action="append",
+                    metavar="TAG",
+                    help="previous release tag, e.g. v1.8.4 (repeat for older bases)")
     ap.add_argument("--repo", required=True, help="owner/repo")
     ap.add_argument("--dist", default="dist")
     ap.add_argument("--aapt2", default=os.environ.get("AAPT2"))
@@ -93,46 +102,62 @@ def main() -> int:
 
     latest_base = args.latest_base or (
         f"https://github.com/{args.repo}/releases/latest/download")
-    prev_base = f"https://github.com/{args.repo}/releases/download/{args.prev}"
-    out: dict[str, dict] = {}
+    out: dict[str, list[dict]] = {}
 
     with tempfile.TemporaryDirectory() as tmp:
         for abi in ABIS:
             new_apk = os.path.join(args.dist, f"zavedown-{abi}.apk")
             if not os.path.exists(new_apk):
                 continue
-
-            prev_apk = os.path.join(tmp, f"prev-{abi}.apk")
-            if not download(f"{prev_base}/zavedown-{abi}.apk", prev_apk):
-                print(f"patch: no previous APK for {abi}", file=sys.stderr)
-                continue
-
-            from_code = version_code(prev_apk, args.aapt2)
-            if from_code <= 0:
-                # Without the base versionCode the app can never match the delta.
-                print(f"patch: no versionCode for {abi}, skipped", file=sys.stderr)
-                continue
-
-            delta = os.path.join(args.dist, f"zavedown-{abi}.bsdiff")
-            if not bsdiff(prev_apk, new_apk, delta):
-                continue
-
-            delta_size = os.path.getsize(delta)
             apk_size = os.path.getsize(new_apk)
-            if delta_size > apk_size * MAX_RATIO:
-                print(f"patch: {abi} delta is {delta_size} B of {apk_size} B, dropped",
-                      file=sys.stderr)
-                os.unlink(delta)
-                continue
+            patches: list[dict] = []
+            seen_codes: set[int] = set()
 
-            out[abi] = {
-                "url": f"{latest_base}/zavedown-{abi}.bsdiff",
-                "sha256": sha256(delta),
-                "size": delta_size,
-                "fromVersionCode": from_code,
-            }
-            print(f"patch: {abi} {apk_size // 1024} KB -> {delta_size // 1024} KB",
-                  file=sys.stderr)
+            for prev in args.prev:
+                prev_base = f"https://github.com/{args.repo}/releases/download/{prev}"
+                prev_apk = os.path.join(tmp, f"prev-{prev}-{abi}.apk")
+                if not download(f"{prev_base}/zavedown-{abi}.apk", prev_apk):
+                    print(f"patch: no APK for {prev} {abi}", file=sys.stderr)
+                    continue
+
+                from_code = version_code(prev_apk, args.aapt2)
+                if from_code <= 0:
+                    # Without the base versionCode the app can never match the delta.
+                    print(f"patch: no versionCode for {prev} {abi}, skipped",
+                          file=sys.stderr)
+                    continue
+                if from_code in seen_codes:
+                    continue
+
+                # The filename carries the base code: several deltas per ABI
+                # live in one release, and each is only valid from one build.
+                name = f"zavedown-{abi}.from-{from_code}.bsdiff"
+                delta = os.path.join(args.dist, name)
+                if not bsdiff(prev_apk, new_apk, delta):
+                    continue
+
+                delta_size = os.path.getsize(delta)
+                if delta_size > apk_size * MAX_RATIO:
+                    print(f"patch: {prev} {abi} delta is {delta_size} B of "
+                          f"{apk_size} B, dropped", file=sys.stderr)
+                    os.unlink(delta)
+                    continue
+
+                patches.append({
+                    "url": f"{latest_base}/{name}",
+                    "sha256": sha256(delta),
+                    "size": delta_size,
+                    "fromVersionCode": from_code,
+                })
+                seen_codes.add(from_code)
+                print(f"patch: {prev} {abi} {apk_size // 1024} KB -> "
+                      f"{delta_size // 1024} KB", file=sys.stderr)
+
+            if patches:
+                # Newest base first: the app scans the list, but a human reading
+                # latest.json wants the common case (update from the last build).
+                patches.sort(key=lambda p: p["fromVersionCode"], reverse=True)
+                out[abi] = patches
 
     json.dump(out, sys.stdout, indent=2)
     print()

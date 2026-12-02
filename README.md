@@ -144,6 +144,32 @@ mengira dirinya lebih baru dari rilis dan update-nya tidak pernah muncul.
 `zavedown.apk` (nama tetap, varian arm64) tetap diterbitkan untuk klien lama
 yang belum mengenal `abis`.
 
+### Delta (update ±2 MB)
+
+Tiap rilis juga menerbitkan `bsdiff` per ABI **untuk beberapa versi sebelumnya**
+(maksimal tiga rilis terakhir). App mengunduh delta yang `fromVersionCode`-nya
+sama dengan APK yang sedang terpasang, menyusun ulang APK baru di HP
+(`lib/services/bs_patch.dart`, tanpa native library), memverifikasi SHA-256, lalu
+memasangnya. Kalau tidak ada delta yang cocok (versi terlalu lama) atau hasilnya
+beda, app otomatis unduh APK penuh.
+
+```json
+"abis": {
+  "arm64-v8a": {
+    "url": "…/zavedown-arm64-v8a.apk", "sha256": "…", "versionCode": 12806,
+    "patches": [
+      { "url": "…/zavedown-arm64-v8a.from-12805.bsdiff", "sha256": "…", "size": 2062080, "fromVersionCode": 12805 },
+      { "url": "…/zavedown-arm64-v8a.from-12804.bsdiff", "sha256": "…", "size": 2187184, "fromVersionCode": 12804 }
+    ]
+  }
+}
+```
+
+Entri `patch` (tunggal) tetap ikut ditulis untuk klien lama ≤ 1.8.5 — isinya
+entri pertama dari `patches`.
+
+Jumlah basis diatur lewat env `DELTA_BASES` di workflow (default 3).
+
 APK diverifikasi SHA-256 sebelum diserahkan ke installer Android. Signing
 release pakai keystore tetap (secret `KEYSTORE_BASE64`) — kalau keystore
 berubah, update in-place gagal.

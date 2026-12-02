@@ -38,7 +38,7 @@ class AbiAsset {
     required this.sha256,
     this.versionCode = 0,
     this.bytes = 0,
-    this.patch,
+    this.patches = const [],
   });
   final String url;
   final String sha256;
@@ -48,19 +48,53 @@ class AbiAsset {
   /// show the user how big the update really is ("±1,2 MB").
   final int bytes;
 
-  /// Optional delta from the previous release's APK of this ABI.
-  final AbiPatch? patch;
+  /// Deltas published for this ABI — one per previous build. Releases up to
+  /// 1.8.5 only shipped the immediately previous one, so a user who skipped a
+  /// version paid the full ~20 MB; CI now publishes the last few bases and the
+  /// app uses whichever one matches what is installed.
+  final List<AbiPatch> patches;
+
+  /// The delta that rebuilds this APK from [installedCode], or null when none
+  /// was built from that exact build.
+  AbiPatch? patchFrom(int installedCode) {
+    AbiPatch? best;
+    for (final p in patches) {
+      if (!p.appliesTo(installedCode)) continue;
+      if (best == null || (p.bytes > 0 && (best.bytes == 0 || p.bytes < best.bytes))) {
+        best = p;
+      }
+    }
+    return best;
+  }
+
+  /// Newest delta regardless of the installed build (inspection only).
+  AbiPatch? get patch => patches.isEmpty ? null : patches.first;
 
   factory AbiAsset.fromJson(Map<String, dynamic> json) {
+    final patches = <AbiPatch>[];
+    final rawPatches = json['patches'];
+    if (rawPatches is List) {
+      for (final p in rawPatches) {
+        if (p is Map) {
+          final patch = AbiPatch.fromJson(p.cast<String, dynamic>());
+          if (patch.url.isNotEmpty) patches.add(patch);
+        }
+      }
+    }
+    // Manifests up to 1.8.5 carried a single `patch` object.
     final rawPatch = json['patch'];
+    if (rawPatch is Map) {
+      final legacy = AbiPatch.fromJson(rawPatch.cast<String, dynamic>());
+      if (!patches.any((p) => p.fromVersionCode == legacy.fromVersionCode)) {
+        patches.add(legacy);
+      }
+    }
     return AbiAsset(
       url: json['url']?.toString() ?? '',
       sha256: json['sha256']?.toString() ?? '',
       versionCode: (json['versionCode'] as num?)?.toInt() ?? 0,
       bytes: _bytesOf(json),
-      patch: rawPatch is Map
-          ? AbiPatch.fromJson(rawPatch.cast<String, dynamic>())
-          : null,
+      patches: patches,
     );
   }
 }
@@ -274,18 +308,21 @@ class UpdateInfo {
     return split > 0 ? split : bytes;
   }
 
-  /// Delta published for this device, if any.
-  AbiPatch? get patchForThisDevice => forThisDevice?.patch;
+  /// Delta published for this device that matches the installed build.
+  AbiPatch? get patchForThisDevice => patchFor(Updater.installedCode);
+
+  /// The delta that rebuilds this release from [installedCode], if any.
+  AbiPatch? patchFor(int installedCode) =>
+      forThisDevice?.patchFrom(installedCode);
 
   /// Whether a delta exists AND was generated from the build that is installed.
-  bool patchApplies(int installedCode) =>
-      patchForThisDevice?.appliesTo(installedCode) ?? false;
+  bool patchApplies(int installedCode) => patchFor(installedCode) != null;
 
   /// Bytes the update will really cost on this device: the delta when it
   /// applies, otherwise the full APK.
   int bytesFor(int installedCode) {
-    final patch = patchForThisDevice;
-    if (patch != null && patch.appliesTo(installedCode) && patch.bytes > 0) {
+    final patch = patchFor(installedCode);
+    if (patch != null && patch.bytes > 0) {
       return patch.bytes;
     }
     return downloadBytes;
@@ -591,8 +628,8 @@ class Updater {
     void Function(String stage)? onStage,
   }) async {
     final code = installedCode == 0 ? await installedVersionCode() : installedCode;
-    final patch = info.patchForThisDevice;
-    if (patch != null && patch.appliesTo(code)) {
+    final patch = info.patchFor(code);
+    if (patch != null) {
       final dir = await getTemporaryDirectory();
       final patchFile = File('${dir.path}/zavedown-update.bsdiff');
       final apk = File('${dir.path}/zavedown-update.apk');

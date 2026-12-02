@@ -167,20 +167,27 @@ jobs:
 
           # Deltas: a Flutter rebuild changes a few MB of a ~20 MB APK, so the
           # app can rebuild the new APK from the old one + ~2 MB instead of
-          # downloading everything. Skipped (with the full APK still offered)
-          # when bsdiff is missing or the previous release has no APK.
-          PREV_TAG="$(git describe --tags --abbrev=0 'HEAD^' 2>/dev/null || true)"
+          # downloading everything. One delta per ABI per previous release (up
+          # to DELTA_BASES), so a user who skipped a version still gets the
+          # small download. Skipped (with the full APK still offered) when
+          # bsdiff is missing or no previous release has an APK.
+          DELTA_BASES="${DELTA_BASES:-3}"
+          PREV_TAGS="$(git tag --sort=-v:refname --merged HEAD 2>/dev/null \
+            | grep -vx "${GITHUB_REF_NAME}" | sed -n "1,${DELTA_BASES}p" || true)"
           # Only tagged releases publish a manifest, so only they need deltas.
-          if [[ "${GITHUB_REF}" == refs/tags/v* ]] && [ -n "$PREV_TAG" ] \
+          if [[ "${GITHUB_REF}" == refs/tags/v* ]] && [ -n "$PREV_TAGS" ] \
               && command -v bsdiff >/dev/null 2>&1; then
             AAPT2_PATH="$(ls "${ANDROID_HOME:-$ANDROID_SDK_ROOT}"/build-tools/*/aapt2 2>/dev/null | sort -V | tail -1)"
-            python3 scripts/make_deltas.py \
-              --prev "$PREV_TAG" --repo "${{ github.repository }}" --dist dist \
+            DELTA_ARGS=()
+            for tag in $PREV_TAGS; do DELTA_ARGS+=(--prev "$tag"); done
+            echo "delta basis: ${DELTA_ARGS[*]}"
+            python3 scripts/make_deltas.py "${DELTA_ARGS[@]}" \
+              --repo "${{ github.repository }}" --dist dist \
               --aapt2 "$AAPT2_PATH" > dist/patches.json || echo "{}" > dist/patches.json
             python3 scripts/merge_patches.py dist/latest.json dist/patches.json
             rm -f dist/patches.json
           else
-            echo "delta dilewati (tag: '${GITHUB_REF}', prev: '${PREV_TAG}')"
+            echo "delta dilewati (tag: '${GITHUB_REF}', prev: '${PREV_TAGS}')"
           fi
 
           cat dist/latest.json
@@ -205,8 +212,8 @@ jobs:
             - Platform: **TikTok, YouTube, Facebook, Twitter/X, Instagram, Pinterest, TeraBox**, plus link media langsung.
             - **Pencarian di dalam app**: video (TikTok + YouTube), audio (Audius + YouTube), foto (Pinterest + Wikimedia + Openverse).
               Layar cari menyebut sumber mana yang menjawab dan mana yang diblokir, jadi tidak ada "0 hasil" yang misterius.
-            - **Update kecil**: rilis menyertakan delta bsdiff per ABI, jadi update dari versi sebelumnya cuma ±2 MB
-              (patch diterapkan di HP ke APK yang sedang terpasang), bukan 20 MB.
+            - **Update kecil**: rilis menyertakan delta bsdiff per ABI untuk beberapa versi sebelumnya, jadi update cuma ±2 MB
+              (patch diterapkan di HP ke APK yang sedang terpasang, dan tetap kecil walau kamu lewat satu versi), bukan 20 MB.
             - **Profil + komentar**: avatar channel, statistik, dan komentar teratas (YouTube & TikTok).
             - **Postingan slide**: **download ZIP** semua foto, atau **render jadi video MP4** langsung di HP.
             - **Video player lengkap**: play/pause, geser timeline, ±10 detik, volume + mute, mode isi layar.
