@@ -127,9 +127,30 @@ async function manifest() {
 
 const inflight = new Map();
 
+/**
+ * On-disk name for a request. Stable per release for APKs: the URL stays
+ * `/apk/<abi>` forever, so keying the cache by the plain name served the first
+ * APK it ever downloaded — after a release the manifest pointed at 1.8.9 while
+ * this box kept handing out 1.8.8, and the app's SHA-256 check rejected every
+ * full download. Deltas embed the base version in their name and never change,
+ * so they keep the plain name.
+ */
+async function cacheKeyFor(name) {
+  if (!name.endsWith('.apk')) return name;
+  try {
+    const m = await manifest();
+    const v = String(m.versionName || '').replace(/[^0-9A-Za-z._-]/g, '');
+    if (v) return `v${v}-${name}`;
+  } catch {
+    /* manifest down: keep serving whatever is cached under the plain name */
+  }
+  return name;
+}
+
 async function cachedFile(name) {
   if (!FILE_NAME.test(name)) throw Object.assign(new Error('nama file tidak dikenal'), { status: 404 });
-  const dest = path.join(CACHE_DIR, name);
+  const key = await cacheKeyFor(name);
+  const dest = path.join(CACHE_DIR, key);
   try {
     const st = await fsp.stat(dest);
     if (st.size > 0) return dest;
@@ -137,7 +158,7 @@ async function cachedFile(name) {
     /* not cached yet */
   }
 
-  let job = inflight.get(name);
+  let job = inflight.get(key);
   if (!job) {
     job = (async () => {
       await fsp.mkdir(CACHE_DIR, { recursive: true });
@@ -152,12 +173,31 @@ async function cachedFile(name) {
       await pipeline(Readable.fromWeb(res.body), fs.createWriteStream(tmp));
       await fsp.rename(tmp, dest);
       const st = await fsp.stat(dest);
-      log('cached', name, fmtBytes(st.size), `${Date.now() - started}ms`);
-    })().finally(() => inflight.delete(name));
-    inflight.set(name, job);
+      log('cached', key, fmtBytes(st.size), `${Date.now() - started}ms`);
+      await pruneApks(key);
+    })().finally(() => inflight.delete(key));
+    inflight.set(key, job);
   }
   await job;
   return dest;
+}
+
+/**
+ * Drops APKs from older releases (and the unversioned leftovers from before
+ * the cache was versioned) so the box keeps ~3 × 20 MB instead of growing by
+ * 60 MB per release. Patches stay: their names are immutable.
+ */
+async function pruneApks(keep) {
+  try {
+    const entries = await fsp.readdir(CACHE_DIR);
+    await Promise.all(
+      entries
+        .filter((f) => f.endsWith('.apk') && f !== keep)
+        .map((f) => fsp.unlink(path.join(CACHE_DIR, f)).catch(() => {})),
+    );
+  } catch {
+    /* cache dir unreadable: nothing to prune */
+  }
 }
 
 function contentType(name) {
