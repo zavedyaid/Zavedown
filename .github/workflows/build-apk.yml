@@ -174,7 +174,7 @@ jobs:
             ZaveDown ${{ steps.ver.outputs.name }} — downloader all-in-one yang **scrape langsung di HP**.
 
             - Platform: **TikTok, YouTube, Facebook, Twitter/X, Instagram, Pinterest, TeraBox**, plus link media langsung.
-            - **Pencarian di dalam app**: video (TikTok + YouTube), audio (Audius + YouTube), foto (Openverse).
+            - **Pencarian di dalam app**: video (TikTok + YouTube), audio (Audius + YouTube), foto (Wikimedia + Openverse).
             - **Profil + komentar**: avatar channel, statistik, dan komentar teratas (YouTube & TikTok).
             - **Postingan slide**: **download ZIP** semua foto, atau **render jadi video MP4** langsung di HP.
             - **Video player lengkap**: play/pause, geser timeline, ±10 detik, volume + mute, mode isi layar.
