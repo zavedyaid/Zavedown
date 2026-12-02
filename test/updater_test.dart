@@ -29,6 +29,22 @@ const _manifest = {
 void main() {
   tearDown(() => Updater.abiOverride = null);
 
+  test('nama Abi dart:ffi dipetakan ke kunci abis di manifest', () {
+    // dart:ffi memakai `<os>_<arch>`; versi lama cuma cocok `androidArm64`
+    // sehingga deviceAbi kosong di semua HP dan update selalu APK penuh.
+    expect(Updater.abiKeyFor('android_arm64'), 'arm64-v8a');
+    expect(Updater.abiKeyFor('android_arm'), 'armeabi-v7a');
+    expect(Updater.abiKeyFor('android_x64'), 'x86_64');
+    expect(Updater.abiKeyFor('android_ia32'), 'x86');
+    // Ejaan gaya lama tetap diterima.
+    expect(Updater.abiKeyFor('androidArm64'), 'arm64-v8a');
+    expect(Updater.abiKeyFor('androidArm'), 'armeabi-v7a');
+    // OS/arsitektur yang tidak punya split -> fallback APK universal.
+    expect(Updater.abiKeyFor('linux_x64'), '');
+    expect(Updater.abiKeyFor('android_riscv64'), '');
+    expect(Updater.abiKeyFor(''), '');
+  });
+
   test('manifest dicoba dari mirror sendiri dulu, GitHub jadi cadangan', () {
     // Server sendiri cepat dan menyajikan delta; kalau mati, app tetap bisa
     // update dari release GitHub (APK penuh, tanpa patch).

@@ -408,14 +408,28 @@ class Updater {
     if (abiOverride != null) return abiOverride!;
     try {
       final name = Abi.current().toString();
-      debugPrint('ZaveDown: raw Abi.current() = "$name"');
-      if (name.endsWith('androidArm64')) return 'arm64-v8a';
-      if (name.endsWith('androidArm')) return 'armeabi-v7a';
-      if (name.endsWith('androidX64')) return 'x86_64';
-      if (name.endsWith('androidIA32')) return 'x86';
+      debugPrint('ZaveDown: Abi.current() = "$name"');
+      return abiKeyFor(name);
     } catch (e) {
       debugPrint('ZaveDown: Abi.current() threw -> $e');
     }
+    return '';
+  }
+
+  /// Maps the Dart ABI string onto the key `latest.json` publishes.
+  ///
+  /// `dart:ffi` spells it `<os>_<arch>` — `android_arm64`, `android_x64` — not
+  /// the enum-style `androidArm64`. Matching only the enum name made
+  /// [deviceAbi] empty on every Android phone, so the manifest lookup always
+  /// missed the split: the dialog offered the 19,5 MB universal APK and no
+  /// bsdiff delta was ever used. Both spellings are accepted here.
+  @visibleForTesting
+  static String abiKeyFor(String abi) {
+    final s = abi.toLowerCase().replaceAll(RegExp(r'[_-]'), '');
+    if (s.endsWith('androidarm64')) return 'arm64-v8a';
+    if (s.endsWith('androidx64')) return 'x86_64';
+    if (s.endsWith('androidarm')) return 'armeabi-v7a';
+    if (s.endsWith('androidia32')) return 'x86';
     return '';
   }
 

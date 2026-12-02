@@ -104,6 +104,11 @@ class _UpdateDialogState extends State<UpdateDialog> {
       return 'Versi baru v$v sudah rilis dan ini update kecil — unduhannya cuma '
           '±$size untuk $_abi, langsung di app ini tanpa buka browser.';
     }
+    if (_abi == 'universal') {
+      return 'Versi baru v$v sudah rilis. Tipe HP ini belum kebaca, jadi yang '
+          'ke-download APK penuh ±$size — cuma sekali ini, update berikutnya '
+          'balik kecil.';
+    }
     return 'Versi baru v$v sudah rilis. Yang ke-download cuma paket $_abi sebesar '
         '±$size — bukan APK penuh buat semua HP.';
   }
