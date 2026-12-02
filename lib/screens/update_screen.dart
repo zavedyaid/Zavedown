@@ -93,6 +93,12 @@ class _UpdateDialogState extends State<_UpdateDialog> {
         'versi buat HP kamu, bukan APK penuh.';
   }
 
+  /// Commit subjects can be long; one trimmed line each keeps it compact.
+  String _short(String note) {
+    final t = note.trim();
+    return t.length <= 62 ? t : '${t.substring(0, 61).trimRight()}…';
+  }
+
   Future<void> _start() async {
     setState(() {
       _busy = true;
@@ -144,6 +150,22 @@ class _UpdateDialogState extends State<_UpdateDialog> {
               _body,
               style: TextStyle(fontFamily: 'DMMono', fontSize: 12, height: 1.5, color: sub),
             ),
+            if (widget.info.notes.isNotEmpty) ...[
+              const SizedBox(height: 8),
+              for (final note in widget.info.notes.take(5))
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 3),
+                  child: Text(
+                    '• ${_short(note)}',
+                    style: TextStyle(
+                      fontFamily: 'DMMono',
+                      fontSize: 11,
+                      height: 1.35,
+                      color: sub,
+                    ),
+                  ),
+                ),
+            ],
             const SizedBox(height: 10),
             Wrap(
               spacing: 8,

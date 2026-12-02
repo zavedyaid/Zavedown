@@ -69,6 +69,7 @@ class UpdateInfo {
     required this.sha256,
     this.abis = const {},
     this.bytes = 0,
+    this.notes = const [],
   });
 
   final int versionCode;
@@ -80,6 +81,11 @@ class UpdateInfo {
 
   /// Size of the universal APK (0 when the manifest does not say).
   final int bytes;
+
+  /// Short "what changed" lines published in the manifest (commit subjects).
+  /// The update popup lists them next to the download size, so a small
+  /// API/tampilan patch does not look like a mystery 20 MB.
+  final List<String> notes;
 
   /// abi name -> asset, e.g. `{'arm64-v8a': AbiAsset(...)}`.
   final Map<String, AbiAsset> abis;
@@ -99,6 +105,14 @@ class UpdateInfo {
         if (v is Map) abis[k.toString()] = AbiAsset.fromJson(v.cast<String, dynamic>());
       });
     }
+    final rawNotes = json['notes'];
+    final notes = <String>[];
+    if (rawNotes is List) {
+      for (final n in rawNotes) {
+        final line = n?.toString().trim() ?? '';
+        if (line.isNotEmpty) notes.add(line);
+      }
+    }
     return UpdateInfo(
       versionCode: (json['versionCode'] as num?)?.toInt() ?? 0,
       versionName: json['versionName']?.toString() ?? '',
@@ -106,6 +120,7 @@ class UpdateInfo {
       sha256: json['sha256']?.toString() ?? '',
       abis: abis,
       bytes: _bytesOf(json),
+      notes: notes,
     );
   }
 
