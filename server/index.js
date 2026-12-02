@@ -135,21 +135,21 @@ const inflight = new Map();
  * full download. Deltas embed the base version in their name and never change,
  * so they keep the plain name.
  */
-async function cacheKeyFor(name) {
-  if (!name.endsWith('.apk')) return name;
+async function cachePlanFor(name) {
+  if (!name.endsWith('.apk')) return { key: name, version: null };
   try {
     const m = await manifest();
     const v = String(m.versionName || '').replace(/[^0-9A-Za-z._-]/g, '');
-    if (v) return `v${v}-${name}`;
+    if (v) return { key: `v${v}-${name}`, version: v };
   } catch {
     /* manifest down: keep serving whatever is cached under the plain name */
   }
-  return name;
+  return { key: name, version: null };
 }
 
 async function cachedFile(name) {
   if (!FILE_NAME.test(name)) throw Object.assign(new Error('nama file tidak dikenal'), { status: 404 });
-  const key = await cacheKeyFor(name);
+  const { key, version } = await cachePlanFor(name);
   const dest = path.join(CACHE_DIR, key);
   try {
     const st = await fsp.stat(dest);
@@ -174,7 +174,7 @@ async function cachedFile(name) {
       await fsp.rename(tmp, dest);
       const st = await fsp.stat(dest);
       log('cached', key, fmtBytes(st.size), `${Date.now() - started}ms`);
-      await pruneApks(key);
+      await pruneApks(version);
     })().finally(() => inflight.delete(key));
     inflight.set(key, job);
   }
@@ -183,16 +183,23 @@ async function cachedFile(name) {
 }
 
 /**
- * Drops APKs from older releases (and the unversioned leftovers from before
- * the cache was versioned) so the box keeps ~3 × 20 MB instead of growing by
- * 60 MB per release. Patches stay: their names are immutable.
+ * Keeps every APK of the current release (one per ABI) and drops the rest —
+ * APKs from older releases plus the unversioned leftovers from before the cache
+ * was versioned — so the box holds ~3 × 20 MB instead of growing by 60 MB per
+ * release. Patches stay: their names are immutable.
+ *
+ * `keepVersion` is the release being served; null (manifest down, plain-name
+ * key) means "don't prune", otherwise a single download would evict the other
+ * ABIs of the same release and every downloader would hit GitHub again.
  */
-async function pruneApks(keep) {
+async function pruneApks(keepVersion) {
+  if (!keepVersion) return;
+  const prefix = `v${keepVersion}-`;
   try {
     const entries = await fsp.readdir(CACHE_DIR);
     await Promise.all(
       entries
-        .filter((f) => f.endsWith('.apk') && f !== keep)
+        .filter((f) => f.endsWith('.apk') && !f.startsWith(prefix))
         .map((f) => fsp.unlink(path.join(CACHE_DIR, f)).catch(() => {})),
     );
   } catch {
