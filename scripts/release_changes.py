@@ -51,6 +51,11 @@ def kind_of(subject):
         return "fitur"
     if TAMPILAN.search(subject):
         return "tampilan"
+    areas = sum(1 for rx in (API, FITUR) if rx.search(subject))
+    # A change that touches both the API side and the feature side (or names
+    # several platforms) is a feature release, not an "api" one.
+    if areas >= 2:
+        return "fitur"
     if API.search(subject):
         return "api"
     if FITUR.search(subject):

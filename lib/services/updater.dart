@@ -97,6 +97,9 @@ enum UpdateKind {
     }
     if (t.startsWith('zavedown')) return UpdateKind.fitur;
     if (_tampilan.hasMatch(t)) return UpdateKind.tampilan;
+    // A note that mentions both the API side and a feature is a feature release.
+    final areas = (_api.hasMatch(t) ? 1 : 0) + (_fitur.hasMatch(t) ? 1 : 0);
+    if (areas >= 2) return UpdateKind.fitur;
     if (_api.hasMatch(t)) return UpdateKind.api;
     if (_fitur.hasMatch(t)) return UpdateKind.fitur;
     if (type == 'fix' || t.contains('perbaiki') || t.contains('benerin')) {

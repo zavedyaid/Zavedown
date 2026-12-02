@@ -206,6 +206,7 @@ void main() {
         'fix(api): resolver tiktok balik normal',
         'fix(ci): checkout full history',
         'ZaveDown 1.8.1: upload Status HD di app',
+        'fitur besar — YouTube bersuara, cari TikTok/YouTube/Pinterest',
       ],
     });
 
@@ -213,6 +214,9 @@ void main() {
       UpdateKind.tampilan,
       UpdateKind.api,
       UpdateKind.internal,
+      UpdateKind.fitur,
+      // Mentions both the feature side and the platforms: a feature release,
+      // not an "API" one.
       UpdateKind.fitur,
     ]);
   });
