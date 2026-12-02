@@ -37,9 +37,12 @@ Digenerate oleh `tool/gen_icon.py`.
 ## Fitur
 
 - **Cari di dalam app** — ketik kata kunci, pilih tab Video / Foto / Audio.
-  Video dari TikTok (tikwm) + YouTube (Invidious), audio dari Audius + YouTube,
-  foto Creative Commons dari Openverse (lisensi ikut ditampilkan). Instagram &
-  Pinterest belum punya pencarian tanpa login — link-nya tetap didukung.
+  TikTok dicari lewat **pencarian TikTok di dalam app** (WebView halaman
+  tiktok.com): hasilnya asli dari TikTok, dan ketuk video mana pun → link-nya
+  langsung masuk mesin unduh. Video lain dari YouTube (Invidious), audio dari
+  Audius + YouTube, foto dari Pinterest, Wikimedia Commons, dan Openverse
+  (lisensi ikut ditampilkan). Instagram & Facebook belum punya pencarian tanpa
+  login — link-nya tetap didukung.
 - **Video player lengkap** — play/pause (tap video atau tombol), geser timeline,
   maju/mundur 10 detik, slider volume + mute, dan mode isi layar.
 - **Postingan slide** — semua foto disimpan sebagai **ZIP** (plus `caption.txt`),
@@ -96,6 +99,17 @@ Resolusi jalan **di HP**, langsung ke sumber scrape-nya — tidak lewat
 
 Tiap platform punya rantai cadangan; provider pertama yang berhasil menang, jadi
 satu sumber down tidak bikin link gagal.
+
+### Pencarian
+
+YouTube, Pinterest, Audius, dan Openverse punya endpoint anonim yang bisa
+dipanggil `http` langsung dari HP. TikTok tidak: API web-nya ditandatangani dan
+tikwm dijaga challenge JavaScript Cloudflare, jadi klien non-browser selalu
+kena 403 — di jaringan mana pun, bukan cuma IP server. Karena itu pencarian
+TikTok memakai halaman tiktok.com di **WebView dalam app**
+(`lib/screens/tiktok_browse_screen.dart`): hasil yang tampil adalah hasil asli
+TikTok, dan klik pada video dicegat lalu diteruskan ke mesin unduh (bukan
+dibuka di player TikTok).
 
 | Platform | Status |
 |---|---|

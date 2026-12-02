@@ -11,6 +11,7 @@ import '../services/engine.dart';
 import '../services/search.dart';
 import '../services/updater.dart';
 import 'result_screen.dart';
+import 'tiktok_browse_screen.dart';
 import 'update_screen.dart';
 
 /// Search for a video, a photo or an audio track across the supported sources,
@@ -53,17 +54,37 @@ class _SearchScreenState extends State<SearchScreen> {
 
   Future<void> _run([SearchKind? kind, SearchPlatform? platform]) async {
     final q = _controller.text.trim();
-    if (q.isEmpty) {
-      zavToast(context, 'Ketik kata kuncinya dulu');
-      return;
-    }
-    FocusScope.of(context).unfocus();
     final wanted = kind ?? _kind;
     var chosen = platform ?? _platform;
     // Pinterest cannot answer a video query, Audius cannot answer a photo one:
     // switching kind with those chips selected would search nothing at all.
     if (!SearchPlatform.forKind(wanted).contains(chosen)) {
       chosen = SearchPlatform.all;
+    }
+    if (q.isEmpty) {
+      setState(() {
+        _kind = wanted;
+        _platform = chosen;
+      });
+      zavToast(context, 'Ketik kata kuncinya dulu');
+      return;
+    }
+    FocusScope.of(context).unfocus();
+    // TikTok has no keyless endpoint that a plain HTTP client can use (their
+    // API is signed, tikwm is behind a JS challenge). The honest path is
+    // TikTok's own search page in the in-app browser, where a tap comes back
+    // as a video link to download.
+    if (wanted == SearchKind.video && chosen == SearchPlatform.tiktok) {
+      setState(() {
+        _kind = wanted;
+        _platform = chosen;
+        _busy = false;
+        _error = null;
+        _hits = const [];
+        _status = '';
+      });
+      await _openTiktok(q);
+      return;
     }
     setState(() {
       _busy = true;
@@ -72,8 +93,11 @@ class _SearchScreenState extends State<SearchScreen> {
       _platform = chosen;
     });
     try {
-      final outcome =
-          await _search.searchDetailed(q, _kind, platform: _platform);
+      final outcome = await _search.searchDetailed(
+        q,
+        _kind,
+        platform: _platform,
+      );
       if (!mounted) return;
       setState(() {
         _hits = outcome.hits;
@@ -83,9 +107,9 @@ class _SearchScreenState extends State<SearchScreen> {
           final blocked = outcome.sources.where((s) => !s.ok).toList();
           _error = blocked.isEmpty
               ? (_platform == SearchPlatform.all
-                  ? 'Tidak ada hasil untuk "$q"'
-                  : 'Tidak ada hasil ${_platform.label} untuk "$q" — coba '
-                      'platform lain atau pilih Semua')
+                    ? 'Tidak ada hasil untuk "$q"'
+                    : 'Tidak ada hasil ${_platform.label} untuk "$q" — coba '
+                          'platform lain atau pilih Semua')
               : 'Tidak ada hasil: ${blocked.map((s) => '${s.source} ${s.error}').join(', ')}';
         }
       });
@@ -119,8 +143,8 @@ class _SearchScreenState extends State<SearchScreen> {
         final format = isAudio
             ? 'MP3'
             : isVideo
-                ? 'MP4'
-                : (direct.toLowerCase().contains('.png') ? 'PNG' : 'JPG');
+            ? 'MP4'
+            : (direct.toLowerCase().contains('.png') ? 'PNG' : 'JPG');
         result = MediaResult(
           platform: hit.platform,
           title: hit.title,
@@ -135,8 +159,8 @@ class _SearchScreenState extends State<SearchScreen> {
               label: isVideo
                   ? 'Video · MP4'
                   : isAudio
-                      ? 'Audio · MP3'
-                      : 'Foto · $format',
+                  ? 'Audio · MP3'
+                  : 'Foto · $format',
               url: direct,
               quality: isVideo ? 'hd' : (isAudio ? 'mp3' : 'image'),
               format: format,
@@ -147,11 +171,15 @@ class _SearchScreenState extends State<SearchScreen> {
         result = await widget.engine.resolve(hit.url);
       }
       if (!mounted) return;
-      await Navigator.of(context).push(zavRoute(ResultScreen(
-        result: result,
-        config: widget.config,
-        manager: widget.manager,
-      )));
+      await Navigator.of(context).push(
+        zavRoute(
+          ResultScreen(
+            result: result,
+            config: widget.config,
+            manager: widget.manager,
+          ),
+        ),
+      );
     } catch (e) {
       if (mounted) zavToast(context, e.toString());
     } finally {
@@ -160,6 +188,24 @@ class _SearchScreenState extends State<SearchScreen> {
   }
 
   bool presentGate() => updateGate.value != null;
+
+  /// Opens TikTok's own search in the in-app browser; whatever the user taps
+  /// comes back as a video link and goes through the normal result screen.
+  Future<void> _openTiktok(String query) async {
+    final pick = await Navigator.of(context)
+        .push<TikTokPick>(zavRoute(TikTokBrowseScreen(query: query)));
+    if (pick == null || !mounted) return;
+    await _open(
+      SearchHit(
+        platform: 'tiktok',
+        kind: SearchKind.video,
+        title: (pick.title == null || pick.title!.isEmpty)
+            ? 'TikTok · video'
+            : pick.title!,
+        url: pick.url,
+      ),
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -196,7 +242,9 @@ class _SearchScreenState extends State<SearchScreen> {
                                 textInputAction: TextInputAction.search,
                                 onSubmitted: (_) => _run(),
                                 style: const TextStyle(
-                                    fontFamily: 'DMMono', fontSize: 13),
+                                  fontFamily: 'DMMono',
+                                  fontSize: 13,
+                                ),
                                 decoration: const InputDecoration(
                                   hintText: 'Kata kunci — misal "kucing lucu"',
                                 ),
@@ -205,9 +253,7 @@ class _SearchScreenState extends State<SearchScreen> {
                               Row(
                                 children: [
                                   for (final kind in SearchKind.values) ...[
-                                    Expanded(
-                                      child: _kindChip(kind, line),
-                                    ),
+                                    Expanded(child: _kindChip(kind, line)),
                                     if (kind != SearchKind.values.last)
                                       const SizedBox(width: 8),
                                   ],
@@ -220,11 +266,33 @@ class _SearchScreenState extends State<SearchScreen> {
                                 spacing: 6,
                                 runSpacing: 6,
                                 children: [
-                                  for (final platform
-                                      in SearchPlatform.forKind(_kind))
+                                  for (final platform in SearchPlatform.forKind(
+                                    _kind,
+                                  ))
                                     _platformChip(platform, line),
                                 ],
                               ),
+                              if (_kind == SearchKind.video) ...[
+                                const SizedBox(height: 10),
+                                NeoButton(
+                                  label: 'Cari di TikTok (di dalam app)',
+                                  icon: Icons.play_circle_outline,
+                                  small: true,
+                                  expand: true,
+                                  onTap: () {
+                                    final q = _controller.text.trim();
+                                    if (q.isEmpty) {
+                                      zavToast(
+                                        context,
+                                        'Ketik kata kuncinya dulu',
+                                      );
+                                      return;
+                                    }
+                                    FocusScope.of(context).unfocus();
+                                    _openTiktok(q);
+                                  },
+                                ),
+                              ],
                               const SizedBox(height: 12),
                               Row(
                                 children: [
@@ -232,18 +300,21 @@ class _SearchScreenState extends State<SearchScreen> {
                                     child: Text(
                                       _sourceLabel(),
                                       style: TextStyle(
-                                          fontFamily: 'DMMono',
-                                          fontSize: 9.5,
-                                          color: dark
-                                              ? const Color(0xFFB4B4B8)
-                                              : ZavColors.mutedFg),
+                                        fontFamily: 'DMMono',
+                                        fontSize: 9.5,
+                                        color: dark
+                                            ? const Color(0xFFB4B4B8)
+                                            : ZavColors.mutedFg,
+                                      ),
                                     ),
                                   ),
                                   DownloadGateButton(
                                     busy: _busy,
                                     onDownload: _run,
-                                    onBlocked: () =>
-                                        checkAndPromptUpdate(context, widget.config),
+                                    onBlocked: () => checkAndPromptUpdate(
+                                      context,
+                                      widget.config,
+                                    ),
                                   ),
                                 ],
                               ),
@@ -256,12 +327,15 @@ class _SearchScreenState extends State<SearchScreen> {
                         ],
                         if (_error != null) ...[
                           const SizedBox(height: 18),
-                          Text(_error!,
-                              style: const TextStyle(
-                                  fontFamily: 'DMMono',
-                                  fontSize: 11.5,
-                                  height: 1.5,
-                                  color: ZavColors.accent)),
+                          Text(
+                            _error!,
+                            style: const TextStyle(
+                              fontFamily: 'DMMono',
+                              fontSize: 11.5,
+                              height: 1.5,
+                              color: ZavColors.accent,
+                            ),
+                          ),
                         ],
                         if (_status.isNotEmpty && !_busy) ...[
                           const SizedBox(height: 2),
@@ -270,7 +344,9 @@ class _SearchScreenState extends State<SearchScreen> {
                             style: TextStyle(
                               fontFamily: 'DMMono',
                               fontSize: 9,
-                              color: dark ? const Color(0xFF8A8A90) : ZavColors.mutedFg,
+                              color: dark
+                                  ? const Color(0xFF8A8A90)
+                                  : ZavColors.mutedFg,
                             ),
                           ),
                         ],
@@ -279,10 +355,11 @@ class _SearchScreenState extends State<SearchScreen> {
                           Text(
                             '${_hits.length} HASIL · ${_kind.label.toUpperCase()}',
                             style: TextStyle(
-                                fontFamily: 'Anton',
-                                fontSize: 14,
-                                letterSpacing: 0.5,
-                                color: line),
+                              fontFamily: 'Anton',
+                              fontSize: 14,
+                              letterSpacing: 0.5,
+                              color: line,
+                            ),
                           ),
                           const SizedBox(height: 10),
                           for (final hit in _hits)
@@ -294,22 +371,24 @@ class _SearchScreenState extends State<SearchScreen> {
                           Text(
                             _kind == SearchKind.photo
                                 ? 'Sumber: Pinterest + Wikimedia Commons + '
-                                    'Openverse. Lisensi tiap foto ada di '
-                                    'kartunya.'
+                                      'Openverse. Lisensi tiap foto ada di '
+                                      'kartunya.'
                                 : _kind == SearchKind.audio
-                                    ? 'Sumber: Audius + YouTube. Instagram & '
-                                        'Facebook belum bisa dicari tanpa login '
-                                        '— tempel link-nya di Beranda.'
-                                    : 'Sumber: TikTok (kalau jaringanmu lolos), '
-                                        'YouTube, dan Pinterest. Instagram & '
-                                        'Facebook: tempel link di Beranda.',
+                                ? 'Sumber: Audius + YouTube. Instagram & '
+                                      'Facebook belum bisa dicari tanpa login '
+                                      '— tempel link-nya di Beranda.'
+                                : 'Sumber: TikTok (buka pencariannya di '
+                                      'dalam app), YouTube, dan Pinterest. '
+                                      'Instagram & Facebook: tempel link di '
+                                      'Beranda.',
                             style: TextStyle(
-                                fontFamily: 'DMMono',
-                                fontSize: 9.5,
-                                height: 1.5,
-                                color: dark
-                                    ? const Color(0xFFB4B4B8)
-                                    : ZavColors.mutedFg),
+                              fontFamily: 'DMMono',
+                              fontSize: 9.5,
+                              height: 1.5,
+                              color: dark
+                                  ? const Color(0xFFB4B4B8)
+                                  : ZavColors.mutedFg,
+                            ),
                           ),
                         ],
                       ],
@@ -329,7 +408,7 @@ class _SearchScreenState extends State<SearchScreen> {
   String _sourceLabel() {
     switch (_platform) {
       case SearchPlatform.tiktok:
-        return 'TikTok saja · tikwm + cadangan web search';
+        return 'TikTok saja · pencarian TikTok di dalam app';
       case SearchPlatform.youtube:
         return _kind == SearchKind.audio
             ? 'YouTube saja · audio track'
@@ -343,7 +422,7 @@ class _SearchScreenState extends State<SearchScreen> {
       case SearchPlatform.all:
         switch (_kind) {
           case SearchKind.video:
-            return 'TikTok + YouTube';
+            return 'TikTok (di dalam app) + YouTube';
           case SearchKind.photo:
             return 'Pinterest + Wikimedia + Openverse';
           case SearchKind.audio:
@@ -372,8 +451,8 @@ class _SearchScreenState extends State<SearchScreen> {
             fontWeight: FontWeight.w500,
             color: selected
                 ? (Theme.of(context).brightness == Brightness.dark
-                    ? ZavColors.darkBg
-                    : ZavColors.paper)
+                      ? ZavColors.darkBg
+                      : ZavColors.paper)
                 : line,
           ),
         ),
@@ -423,14 +502,17 @@ class _SearchScreenState extends State<SearchScreen> {
             height: 64,
             child: thumb == null
                 ? Container(color: dark ? ZavColors.darkMuted : ZavColors.muted)
-                : Image.network(thumb,
+                : Image.network(
+                    thumb,
                     fit: BoxFit.cover,
                     // Decode at the size shown, not at 1080p: full-size
                     // bitmaps in a scrolling list are what makes it stutter.
                     cacheWidth: 288,
                     filterQuality: FilterQuality.low,
-                    errorBuilder: (_, e, s) =>
-                        Container(color: dark ? ZavColors.darkMuted : ZavColors.muted)),
+                    errorBuilder: (_, e, s) => Container(
+                      color: dark ? ZavColors.darkMuted : ZavColors.muted,
+                    ),
+                  ),
           ),
           const SizedBox(width: 10),
           Expanded(
@@ -442,24 +524,31 @@ class _SearchScreenState extends State<SearchScreen> {
                   maxLines: 2,
                   overflow: TextOverflow.ellipsis,
                   style: TextStyle(
-                      fontFamily: 'DMMono',
-                      fontSize: 11.5,
-                      height: 1.4,
-                      fontWeight: FontWeight.w500,
-                      color: line),
+                    fontFamily: 'DMMono',
+                    fontSize: 11.5,
+                    height: 1.4,
+                    fontWeight: FontWeight.w500,
+                    color: line,
+                  ),
                 ),
                 const SizedBox(height: 4),
                 Text(
                   [
                     hit.platform.toUpperCase(),
-                    if (hit.author != null && hit.author!.isNotEmpty) hit.author!,
+                    if (hit.author != null && hit.author!.isNotEmpty)
+                      hit.author!,
                     if (hit.durationLabel.isNotEmpty) hit.durationLabel,
-                    if (hit.views != null && hit.views! > 0) '${formatCount(hit.views)} views',
+                    if (hit.views != null && hit.views! > 0)
+                      '${formatCount(hit.views)} views',
                     if (hit.license != null) hit.license!.toUpperCase(),
                   ].join(' · '),
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: TextStyle(fontFamily: 'DMMono', fontSize: 9.5, color: sub),
+                  style: TextStyle(
+                    fontFamily: 'DMMono',
+                    fontSize: 9.5,
+                    color: sub,
+                  ),
                 ),
               ],
             ),
