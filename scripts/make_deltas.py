@@ -143,6 +143,29 @@ def main() -> int:
                     os.unlink(delta)
                     continue
 
+                # Prove the delta we are about to publish really rebuilds this
+                # APK: a patch that applies to nothing is a 2 MB download that
+                # ends in a SHA-256 mismatch on the phone, then a fallback to
+                # the full APK anyway. Cheap here, invisible-expensive there.
+                rebuilt = os.path.join(tmp, f"rebuilt-{prev}-{abi}.apk")
+                try:
+                    subprocess.run(["bspatch", prev_apk, rebuilt, delta],
+                                   check=True, timeout=900, capture_output=True)
+                    ok = (os.path.getsize(rebuilt) == apk_size
+                          and sha256(rebuilt) == sha256(new_apk))
+                except Exception as exc:  # bspatch missing / failed
+                    print(f"patch: verifikasi {prev} {abi} gagal ({exc})",
+                          file=sys.stderr)
+                    ok = False
+                finally:
+                    if os.path.exists(rebuilt):
+                        os.unlink(rebuilt)
+                if not ok:
+                    print(f"patch: {prev} {abi} tidak identik setelah "
+                          f"dipatch, dropped", file=sys.stderr)
+                    os.unlink(delta)
+                    continue
+
                 patches.append({
                     "url": f"{latest_base}/{name}",
                     "sha256": sha256(delta),

@@ -127,9 +127,18 @@ bagian lain yang perlu diubah.
 
 ## Auto update
 
-Aplikasi membandingkan `versionCode` terpasang dengan manifest rilis:
+Halaman unduh utama ada di **https://zavedown.zavedya.id** (server sendiri,
+`server/index.js`): versi terbaru, changelog, tombol APK per ABI, dan manifest
+`latest.json` yang URL-nya sudah diarahkan ke server itu. APK-nya tetap
+dipublikasikan di release GitHub (public) — server cuma mencerminkan manifest
+dan menyajikan file (di-cache di disk) supaya unduhan dari Indonesia tidak lewat
+CDN GitHub yang lambat.
+
+Aplikasi membandingkan `versionCode` terpasang dengan manifest rilis, dicoba
+berurutan: mirror sendiri dulu, lalu release GitHub kalau mirror mati:
 
 ```
+https://zavedown.zavedya.id/latest.json
 https://github.com/zavedyaid/zavedown/releases/latest/download/latest.json
 ```
 
@@ -161,11 +170,12 @@ yang belum mengenal `abis`.
 ### Delta (update ±2 MB)
 
 Tiap rilis juga menerbitkan `bsdiff` per ABI **untuk beberapa versi sebelumnya**
-(maksimal tiga rilis terakhir). App mengunduh delta yang `fromVersionCode`-nya
-sama dengan APK yang sedang terpasang, menyusun ulang APK baru di HP
-(`lib/services/bs_patch.dart`, tanpa native library), memverifikasi SHA-256, lalu
-memasangnya. Kalau tidak ada delta yang cocok (versi terlalu lama) atau hasilnya
-beda, app otomatis unduh APK penuh.
+(maksimal enam rilis terakhir, dan CI memverifikasi tiap delta dengan
+`bspatch` — delta yang tidak menghasilkan APK identik langsung dibuang). App
+mengunduh delta yang `fromVersionCode`-nya sama dengan APK yang sedang
+terpasang, menyusun ulang APK baru di HP (`lib/services/bs_patch.dart`, tanpa
+native library), memverifikasi SHA-256, lalu memasangnya. Kalau tidak ada delta
+yang cocok (versi terlalu lama) atau hasilnya beda, app otomatis unduh APK penuh.
 
 ```json
 "abis": {

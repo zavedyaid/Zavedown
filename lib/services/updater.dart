@@ -21,6 +21,16 @@ const String _kRepo = String.fromEnvironment(
 );
 const String _kBaseOverride = String.fromEnvironment('UPDATE_URL', defaultValue: '');
 
+/// Our own mirror (server/index.js): the same `latest.json`, with the APK and
+/// the bsdiff deltas streamed from a box in the region instead of GitHub's CDN,
+/// which is slow from Indonesia. The release on GitHub stays public and is the
+/// source of truth — it is also the fallback below, so a down mirror never
+/// blocks an update.
+const String _kServerBase = String.fromEnvironment(
+  'UPDATE_SERVER',
+  defaultValue: 'https://zavedown.zavedya.id',
+);
+
 /// Set to a non-null update the moment a newer build is known to exist. Every
 /// media-download entry point listens to this and refuses to start while it is
 /// set, so a pending update can never be skipped.
@@ -352,12 +362,20 @@ class UpdateError implements Exception {
 /// to Android's installer. The install itself is never silent — Android always
 /// shows its own confirmation.
 class Updater {
-  static String get base {
+  /// Manifest sources, tried in order: our mirror first, then GitHub's own
+  /// release. A custom `UPDATE_URL` (tests, a self-hosted mirror) replaces both.
+  static List<String> get bases {
     if (_kBaseOverride.isNotEmpty) {
-      return _kBaseOverride.replaceAll(RegExp(r'/+$'), '');
+      return [_kBaseOverride.replaceAll(RegExp(r'/+$'), '')];
     }
-    return 'https://github.com/$_kRepo/releases/latest/download';
+    return [
+      _kServerBase.replaceAll(RegExp(r'/+$'), ''),
+      'https://github.com/$_kRepo/releases/latest/download',
+    ];
   }
+
+  /// Backwards-compatible single base (the first source).
+  static String get base => bases.first;
 
   /// Minimum gap between automatic checks (launch / back-to-foreground). A
   /// release published while the app sits in the background shows up the next
@@ -514,11 +532,30 @@ class Updater {
     return null;
   }
 
+  /// Fetches the manifest from the first source that answers with a usable
+  /// one: our mirror, then the GitHub release. Each source is independent, so a
+  /// broken mirror degrades to the old (slower) path instead of breaking
+  /// updates.
   static Future<UpdateInfo> _manifest() async {
+    Object? lastError;
+    for (final source in bases) {
+      try {
+        return await _manifestFrom(source);
+      } on UpdateError catch (e) {
+        lastError = e;
+        debugPrint('ZaveDown: manifest $source gagal -> $e');
+      }
+    }
+    throw lastError is UpdateError
+        ? lastError
+        : UpdateError('Gagal cek update');
+  }
+
+  static Future<UpdateInfo> _manifestFrom(String source) async {
     http.Response res;
     try {
       res = await http
-          .get(Uri.parse(_bust('$base/latest.json')), headers: _headers)
+          .get(Uri.parse(_bust('$source/latest.json')), headers: _headers)
           .timeout(const Duration(seconds: 20));
     } on Exception catch (e) {
       throw UpdateError('Gagal cek update: ${e.toString().split(':').last.trim()}');

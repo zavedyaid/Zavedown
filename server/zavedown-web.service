@@ -1,0 +1,24 @@
+[Unit]
+Description=ZaveDown web + update mirror (landing page, latest.json, APK/patch stream)
+Documentation=https://github.com/zavedyaid/zavedown
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=/root/zavedown/server
+Environment=PORT=3500
+Environment=HOST=127.0.0.1
+Environment=REPO=zavedyaid/zavedown
+Environment=SELF=https://zavedown.zavedya.id
+Environment=CACHE_DIR=/var/lib/zavedown-web/cache
+Environment=ASSETS_DIR=/root/zavedown/assets
+ExecStart=/usr/bin/node index.js
+Restart=always
+RestartSec=2
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=zavedown-web
+
+[Install]
+WantedBy=multi-user.target

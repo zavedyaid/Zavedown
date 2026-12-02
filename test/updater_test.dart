@@ -29,6 +29,15 @@ const _manifest = {
 void main() {
   tearDown(() => Updater.abiOverride = null);
 
+  test('manifest dicoba dari mirror sendiri dulu, GitHub jadi cadangan', () {
+    // Server sendiri cepat dan menyajikan delta; kalau mati, app tetap bisa
+    // update dari release GitHub (APK penuh, tanpa patch).
+    expect(Updater.bases.first, 'https://zavedown.zavedya.id');
+    expect(Updater.bases.last,
+        'https://github.com/zavedyaid/zavedown/releases/latest/download');
+    expect(Updater.base, Updater.bases.first);
+  });
+
   test('picks the APK and versionCode of this device ABI', () {
     Updater.abiOverride = 'arm64-v8a';
     final info = UpdateInfo.fromJson(Map<String, dynamic>.from(_manifest));

@@ -1,0 +1,53 @@
+# zavedown-web — situs unduh + update mirror
+
+Satu proses Node tanpa dependency (`node:http` + `fetch` bawaan Node 22) di
+belakang nginx. Isinya:
+
+| Route | Isi |
+|---|---|
+| `GET /` | halaman unduh: versi terbaru, changelog, tombol per ABI, ukuran delta |
+| `GET /latest.json` | manifest rilis, URL ditulis ulang ke domain mirror ini |
+| `GET /apk/<abi>` | APK penuh (`arm64-v8a`, `armeabi-v7a`, `x86_64`, atau `zavedown.apk`), di-stream |
+| `GET /patch/<file>.bsdiff` | delta update, di-stream |
+| `GET /healthz` | `{"ok":true,"version":"1.8.8"}` |
+
+APK **tetap** dipublikasikan di release GitHub (public) — server ini hanya
+mencerminkan `latest.json` dan menyajikan file-nya dari cache lokal, supaya
+unduhan dari Indonesia tidak lewat CDN GitHub yang lambat. File pertama kali
+diambil dari GitHub lalu disimpan di `CACHE_DIR`; permintaan berikutnya dilayani
+dari disk (0,1 s untuk APK 20 MB).
+
+## Deploy (host ini)
+
+```bash
+install -m 644 zavedown-web.service /etc/systemd/system/
+install -m 644 zavedown.conf /etc/nginx/sites-available/zavedown.conf
+ln -sf /etc/nginx/sites-available/zavedown.conf /etc/nginx/sites-enabled/zavedown.conf
+mkdir -p /var/lib/zavedown-web/cache
+systemctl daemon-reload && systemctl enable --now zavedown-web
+certbot --nginx -d zavedown.zavedya.id --non-interactive --agree-tos -m dev@zavedya.id --redirect
+nginx -t && systemctl reload nginx
+```
+
+Cloudflare: A `zavedown.zavedya.id` → IP host (proxied) + WAF skip rule untuk
+hostname ini, kalau tidak Managed Challenge memblokir app (klien non-browser).
+
+## Cek cepat
+
+```bash
+curl -s https://zavedown.zavedya.id/healthz
+curl -s https://zavedown.zavedya.id/latest.json | python3 -m json.tool | head
+curl -sI https://zavedown.zavedya.id/apk/arm64-v8a | head -5
+curl -s -o p.bsdiff https://zavedown.zavedya.id/patch/zavedown-arm64-v8a.from-12807.bsdiff
+sha256sum p.bsdiff   # harus sama dengan "sha256" di latest.json
+```
+
+## Konfigurasi (env service)
+
+| Env | Default |
+|---|---|
+| `PORT` / `HOST` | `3500` / `127.0.0.1` |
+| `REPO` | `zavedyaid/zavedown` |
+| `SELF` | `https://zavedown.zavedya.id` (dipakai untuk menulis ulang URL manifest) |
+| `CACHE_DIR` | `/var/lib/zavedown-web/cache` |
+| `ASSETS_DIR` | `../assets` (logo + font buat halaman) |

@@ -171,10 +171,10 @@ jobs:
           # Deltas: a Flutter rebuild changes a few MB of a ~20 MB APK, so the
           # app can rebuild the new APK from the old one + ~2 MB instead of
           # downloading everything. One delta per ABI per previous release (up
-          # to DELTA_BASES), so a user who skipped a version still gets the
-          # small download. Skipped (with the full APK still offered) when
-          # bsdiff is missing or no previous release has an APK.
-          DELTA_BASES="${DELTA_BASES:-3}"
+          # to DELTA_BASES), so a user who skipped a couple of versions still
+          # gets the small download. Skipped (with the full APK still offered)
+          # when bsdiff is missing or no previous release has an APK.
+          DELTA_BASES="${DELTA_BASES:-6}"
           PREV_TAGS="$(git tag --sort=-v:refname --merged HEAD 2>/dev/null \
             | grep -vx "${GITHUB_REF_NAME}" | sed -n "1,${DELTA_BASES}p" || true)"
           # Only tagged releases publish a manifest, so only they need deltas.
