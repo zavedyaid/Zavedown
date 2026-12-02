@@ -50,19 +50,20 @@ Future<void> checkAndPromptUpdate(
   await showDialog<void>(
     context: context,
     barrierDismissible: false,
-    builder: (_) => _UpdateDialog(info: info!),
+    builder: (_) => UpdateDialog(info: info!),
   );
 }
 
-class _UpdateDialog extends StatefulWidget {
-  const _UpdateDialog({required this.info});
+/// Public so widget tests can render it without a live update check.
+class UpdateDialog extends StatefulWidget {
+  const UpdateDialog({super.key, required this.info});
   final UpdateInfo info;
 
   @override
-  State<_UpdateDialog> createState() => _UpdateDialogState();
+  State<UpdateDialog> createState() => _UpdateDialogState();
 }
 
-class _UpdateDialogState extends State<_UpdateDialog> {
+class _UpdateDialogState extends State<UpdateDialog> {
   bool _busy = false;
   double _progress = 0;
   String? _error;
@@ -77,6 +78,10 @@ class _UpdateDialogState extends State<_UpdateDialog> {
     return b > 0 && b <= 12 * 1024 * 1024;
   }
 
+  String get _abi => Updater.deviceAbi.isEmpty ? 'universal' : Updater.deviceAbi;
+
+  /// Says how big the download is AND which ABI it is for: "±19,2 MB untuk
+  /// arm64-v8a" is what the user actually pulls, not the full multi-ABI APK.
   String get _body {
     final v = widget.info.versionName;
     final size = _size;
@@ -86,11 +91,10 @@ class _UpdateDialogState extends State<_UpdateDialog> {
     }
     if (_small) {
       return 'Versi baru v$v sudah rilis dan ini update kecil — unduhannya cuma '
-          '±$size, langsung di app ini tanpa buka browser. Selesai dalam '
-          'hitungan detik, habis itu Android minta konfirmasi pasang.';
+          '±$size untuk $_abi, langsung di app ini tanpa buka browser.';
     }
-    return 'Versi baru v$v sudah rilis. Unduh ±$size langsung di app ini — cuma '
-        'versi buat HP kamu, bukan APK penuh.';
+    return 'Versi baru v$v sudah rilis. Yang ke-download cuma paket $_abi sebesar '
+        '±$size — bukan APK penuh buat semua HP.';
   }
 
   /// Commit subjects can be long; one trimmed line each keeps it compact.
@@ -135,101 +139,157 @@ class _UpdateDialogState extends State<_UpdateDialog> {
       insetPadding: const EdgeInsets.all(20),
       child: NeoCard(
         padding: const EdgeInsets.all(18),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text('UPDATE TERSEDIA',
-                style: TextStyle(
-                    fontFamily: 'Anton',
-                    fontSize: 22,
-                    letterSpacing: 0.6,
-                    color: line)),
-            const SizedBox(height: 10),
-            Text(
-              _body,
-              style: TextStyle(fontFamily: 'DMMono', fontSize: 12, height: 1.5, color: sub),
-            ),
-            if (widget.info.notes.isNotEmpty) ...[
-              const SizedBox(height: 8),
-              for (final note in widget.info.notes.take(5))
-                Padding(
-                  padding: const EdgeInsets.only(bottom: 3),
-                  child: Text(
-                    '• ${_short(note)}',
+        // Five labelled changes plus the tags and the buttons do not fit on a
+        // short screen (or one in landscape); scroll instead of clipping.
+        child: ConstrainedBox(
+          constraints: BoxConstraints(
+            maxHeight: MediaQuery.of(context).size.height * 0.72,
+          ),
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text('UPDATE TERSEDIA',
                     style: TextStyle(
-                      fontFamily: 'DMMono',
-                      fontSize: 11,
-                      height: 1.35,
-                      color: sub,
+                        fontFamily: 'Anton',
+                        fontSize: 22,
+                        letterSpacing: 0.6,
+                        color: line)),
+                const SizedBox(height: 10),
+                Text(
+                  _body,
+                  style: TextStyle(fontFamily: 'DMMono', fontSize: 12, height: 1.5, color: sub),
+                ),
+                if (widget.info.changes.isNotEmpty) ...[
+                  const SizedBox(height: 8),
+                  for (final change in widget.info.changes.take(5))
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 5),
+                      child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          _KindTag(kind: change.kind),
+                          const SizedBox(width: 6),
+                          Expanded(
+                            child: Text(
+                              _short(change.text),
+                              style: TextStyle(
+                                fontFamily: 'DMMono',
+                                fontSize: 11,
+                                height: 1.35,
+                                color: sub,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                ],
+                const SizedBox(height: 10),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    NeoTag(label: _abi, icon: Icons.memory),
+                    if (_size.isNotEmpty)
+                      NeoTag(label: 'unduh ±$_size', icon: Icons.download),
+                    NeoTag(
+                      label: _small ? 'update kecil' : 'unduh di app',
+                      icon: Icons.speed,
+                    ),
+                  ],
+                ),
+                if (_busy) ...[
+                  const SizedBox(height: 16),
+                  ClipRRect(
+                    borderRadius: BorderRadius.zero,
+                    child: LinearProgressIndicator(
+                      value: _progress == 0 ? null : _progress,
+                      minHeight: 10,
+                      backgroundColor: dark ? ZavColors.darkMuted : ZavColors.muted,
+                      color: ZavColors.accent,
                     ),
                   ),
-                ),
-            ],
-            const SizedBox(height: 10),
-            Wrap(
-              spacing: 8,
-              runSpacing: 8,
-              children: [
-                NeoTag(
-                  label: Updater.deviceAbi.isEmpty ? 'universal' : Updater.deviceAbi,
-                  icon: Icons.memory,
-                ),
-                if (_size.isNotEmpty)
-                  NeoTag(label: '±$_size', icon: Icons.download),
-                NeoTag(
-                  label: _small ? 'update kecil' : 'unduh di app',
-                  icon: Icons.speed,
-                ),
-              ],
-            ),
-            if (_busy) ...[
-              const SizedBox(height: 16),
-              ClipRRect(
-                borderRadius: BorderRadius.zero,
-                child: LinearProgressIndicator(
-                  value: _progress == 0 ? null : _progress,
-                  minHeight: 10,
-                  backgroundColor: dark ? ZavColors.darkMuted : ZavColors.muted,
-                  color: ZavColors.accent,
-                ),
-              ),
-              const SizedBox(height: 8),
-              Text(
-                _progress == 0
-                    ? 'Mengunduh…'
-                    : 'Mengunduh ${(_progress * 100).toStringAsFixed(0)}%',
-                style: const TextStyle(fontFamily: 'DMMono', fontSize: 11),
-              ),
-            ],
-            if (_error != null) ...[
-              const SizedBox(height: 12),
-              Text(_error!,
-                  style: const TextStyle(
-                      fontFamily: 'DMMono', fontSize: 11, height: 1.4, color: ZavColors.accent)),
-            ],
-            const SizedBox(height: 18),
-            Row(
-              children: [
-                NeoButton(
-                  label: 'Nanti',
-                  small: true,
-                  onTap: _busy ? null : () => Navigator.of(context).pop(),
-                ),
-                const Spacer(),
-                NeoButton(
-                  label: _error == null
-                      ? (_size.isEmpty ? 'Unduh & Pasang' : 'Unduh ±$_size')
-                      : 'Coba lagi',
-                  icon: Icons.system_update_alt,
-                  filled: true,
-                  small: true,
-                  busy: _busy,
-                  onTap: _busy ? null : _start,
+                  const SizedBox(height: 8),
+                  Text(
+                    _progress == 0
+                        ? 'Mengunduh…'
+                        : 'Mengunduh ${(_progress * 100).toStringAsFixed(0)}%',
+                    style: const TextStyle(fontFamily: 'DMMono', fontSize: 11),
+                  ),
+                ],
+                if (_error != null) ...[
+                  const SizedBox(height: 12),
+                  Text(_error!,
+                      style: const TextStyle(
+                          fontFamily: 'DMMono', fontSize: 11, height: 1.4, color: ZavColors.accent)),
+                ],
+                const SizedBox(height: 18),
+                // Wrap, not Row: the download button carries the size in its
+                // label, and on a 360 dp screen both buttons no longer fit on
+                // one line — wrapping beats a clipped primary action.
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  alignment: WrapAlignment.spaceBetween,
+                  children: [
+                    NeoButton(
+                      label: 'Nanti',
+                      small: true,
+                      onTap: _busy ? null : () => Navigator.of(context).pop(),
+                    ),
+                    NeoButton(
+                      label: _error == null
+                          ? (_size.isEmpty ? 'Unduh & Pasang' : 'Unduh ±$_size')
+                          : 'Coba lagi',
+                      icon: Icons.system_update_alt,
+                      filled: true,
+                      small: true,
+                      busy: _busy,
+                      onTap: _busy ? null : _start,
+                    ),
+                  ],
                 ),
               ],
             ),
-          ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Uppercase mini-label in front of a release-note line, colour-coded by the
+/// part of the app it touches, so the list reads as TAMPILAN / API / FIX at a
+/// glance instead of a wall of commit titles.
+class _KindTag extends StatelessWidget {
+  const _KindTag({required this.kind});
+  final UpdateKind kind;
+
+  @override
+  Widget build(BuildContext context) {
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    final color = switch (kind) {
+      UpdateKind.tampilan => dark ? ZavColors.accentDark : ZavColors.accent,
+      UpdateKind.api => dark ? ZavColors.brandLight : ZavColors.brandDark,
+      UpdateKind.fitur => ZavColors.ok,
+      UpdateKind.fix => ZavColors.warn,
+      UpdateKind.internal => dark ? const Color(0xFFB4B4B8) : ZavColors.mutedFg,
+    };
+    return Container(
+      margin: const EdgeInsets.only(top: 2),
+      padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 1),
+      decoration: BoxDecoration(border: Border.all(color: color, width: 1.5)),
+      child: Text(
+        kind.label,
+        style: TextStyle(
+          fontFamily: 'DMMono',
+          fontSize: 8.5,
+          height: 1.2,
+          letterSpacing: 0.5,
+          fontWeight: FontWeight.w600,
+          color: color,
         ),
       ),
     );

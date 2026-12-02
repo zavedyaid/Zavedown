@@ -145,22 +145,27 @@ void main() {
     expect(Updater.parseVersion('nope'), isNull);
   });
 
-  // The popup must say how big the update actually is and what changed — a
-  // "tampilan/API" patch should not look like a mystery download.
-  test('manifest size and notes drive the update popup', () {
+  // The popup must say how big the update actually is and label each change by
+  // area (TAMPILAN / API / FIX) — a "tampilan" patch should not look like a
+  // mystery download.
+  test('manifest size and changes drive the update popup', () {
     Updater.abiOverride = 'arm64-v8a';
     final info = UpdateInfo.fromJson(<String, dynamic>{
-      'versionCode': 10801,
-      'versionName': '1.8.1',
+      'versionCode': 10803,
+      'versionName': '1.8.3',
       'apkUrl': 'https://example.test/zavedown.apk',
       'sha256': 'x',
       'size': 19919701,
-      'notes': ['popup update + ukuran', '   ', 'fix api tiktok'],
+      'changes': [
+        {'kind': 'tampilan', 'text': 'popup update + ukuran'},
+        {'kind': 'api', 'text': 'fix tiktok resolver'},
+        {'kind': 'fix', 'text': ''}, // empty text is dropped
+      ],
       'abis': {
         'arm64-v8a': {
           'url': 'https://example.test/zavedown-arm64-v8a.apk',
           'sha256': 'y',
-          'versionCode': 12801,
+          'versionCode': 12803,
           'size': 1048576,
         },
       },
@@ -169,12 +174,13 @@ void main() {
     // The per-ABI size wins: that is the file this phone downloads.
     expect(info.downloadBytes, 1048576);
     expect(info.downloadSizeLabel, '1,0 MB');
-    expect(info.notes, ['popup update + ukuran', 'fix api tiktok']);
+    expect(info.changes.map((c) => c.kind), [UpdateKind.tampilan, UpdateKind.api]);
+    expect(info.changes.first.text, 'popup update + ukuran');
     expect(Updater.formatBytes(19919701), '19,0 MB');
     expect(Updater.formatBytes(840 * 1024), '840 KB');
     expect(Updater.formatBytes(0), isEmpty);
 
-    // An older manifest without size/notes still parses.
+    // An older manifest without size/changes still parses.
     Updater.abiOverride = 'x86_64';
     final legacy = UpdateInfo.fromJson(<String, dynamic>{
       'versionCode': 10800,
@@ -183,7 +189,32 @@ void main() {
       'sha256': 'x',
     });
     expect(legacy.downloadSizeLabel, isEmpty);
-    expect(legacy.notes, isEmpty);
+    expect(legacy.changes, isEmpty);
+  });
+
+  // Releases up to 1.8.2 only published `notes` as plain strings; the popup
+  // still labels them, guessed from the commit subject.
+  test('plain notes fall back to inferred kinds', () {
+    Updater.abiOverride = 'arm64-v8a';
+    final info = UpdateInfo.fromJson(<String, dynamic>{
+      'versionCode': 10802,
+      'versionName': '1.8.2',
+      'apkUrl': 'https://example.test/zavedown.apk',
+      'sha256': 'x',
+      'notes': [
+        'feat(update): popup sebut ukuran download',
+        'fix(api): resolver tiktok balik normal',
+        'fix(ci): checkout full history',
+        'ZaveDown 1.8.1: upload Status HD di app',
+      ],
+    });
+
+    expect(info.changes.map((c) => c.kind), [
+      UpdateKind.tampilan,
+      UpdateKind.api,
+      UpdateKind.internal,
+      UpdateKind.fitur,
+    ]);
   });
 
   // The manifest the v1.8.0 release actually published. Both stuck phones

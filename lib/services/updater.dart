@@ -60,6 +60,83 @@ int _bytesOf(Map json) {
   return int.tryParse(raw?.toString() ?? '') ?? 0;
 }
 
+/// What kind of change a release note describes, so the popup can put a label
+/// (TAMPILAN / API / …) in front of the line instead of showing raw commit
+/// titles. The release workflow classifies the commits; [infer] is the app-side
+/// copy of the same rules, used only for manifests published before `changes`
+/// existed.
+enum UpdateKind {
+  tampilan('TAMPILAN'),
+  api('API'),
+  fitur('FITUR'),
+  fix('FIX'),
+  internal('INTERNAL');
+
+  const UpdateKind(this.label);
+  final String label;
+
+  static UpdateKind parse(String? raw) {
+    final s = (raw ?? '').trim().toLowerCase();
+    for (final k in UpdateKind.values) {
+      if (k.name == s) return k;
+    }
+    return UpdateKind.infer(s);
+  }
+
+  /// Best-effort label for a bare commit subject (`notes` only, no `changes`).
+  static UpdateKind infer(String text) {
+    final t = text.toLowerCase();
+    final head = RegExp(r'^([a-z]+)(?:\(([^)]*)\))?!?:').firstMatch(t);
+    final type = head?.group(1) ?? '';
+    final scope = head?.group(2) ?? '';
+    const housekeeping = {
+      'ci', 'docs', 'chore', 'test', 'build', 'refactor', 'release', 'revert',
+    };
+    if (housekeeping.contains(type) || housekeeping.contains(scope)) {
+      return UpdateKind.internal;
+    }
+    if (t.startsWith('zavedown')) return UpdateKind.fitur;
+    if (_tampilan.hasMatch(t)) return UpdateKind.tampilan;
+    if (_api.hasMatch(t)) return UpdateKind.api;
+    if (_fitur.hasMatch(t)) return UpdateKind.fitur;
+    if (type == 'fix' || t.contains('perbaiki') || t.contains('benerin')) {
+      return UpdateKind.fix;
+    }
+    return UpdateKind.internal;
+  }
+
+  static final _tampilan = RegExp(
+    r'\b(ui|ux|tampilan|desain|design|theme|tema|warna|font|animasi|logo|ikon|'
+    r'icon|popup|layar|screen|widget|navbar|card|header|layout|style)\b',
+  );
+  static final _api = RegExp(
+    r'\b(api|endpoint|provider|scrape|scraper|parser|resolver|network|jaringan|'
+    r'http|host|domain|headers|tiktok|youtube|facebook|twitter|instagram|'
+    r'pinterest|terabox|audius|wikimedia|openverse|innertube|ytdl|downloader)\b',
+  );
+  static final _fitur = RegExp(
+    r'\b(fitur|search|pencarian|player|upload|tambah|add|support|mode|quality|'
+    r'resolusi|episode|status)\b',
+  );
+}
+
+/// One line of "what changed", tagged with the part of the app it touches.
+class UpdateChange {
+  const UpdateChange({required this.kind, required this.text});
+
+  final UpdateKind kind;
+  final String text;
+
+  factory UpdateChange.fromJson(Map<String, dynamic> json) => UpdateChange(
+        kind: UpdateKind.parse(json['kind']?.toString()),
+        text: json['text']?.toString().trim() ?? '',
+      );
+
+  /// A note from an old manifest (plain string): the kind is guessed.
+  factory UpdateChange.fromNote(String note) =>
+      UpdateChange(kind: UpdateKind.infer(note), text: note.trim());
+}
+
 /// Metadata published next to every release APK as `latest.json`.
 class UpdateInfo {
   const UpdateInfo({
@@ -69,7 +146,7 @@ class UpdateInfo {
     required this.sha256,
     this.abis = const {},
     this.bytes = 0,
-    this.notes = const [],
+    this.changes = const [],
   });
 
   final int versionCode;
@@ -82,10 +159,10 @@ class UpdateInfo {
   /// Size of the universal APK (0 when the manifest does not say).
   final int bytes;
 
-  /// Short "what changed" lines published in the manifest (commit subjects).
-  /// The update popup lists them next to the download size, so a small
-  /// API/tampilan patch does not look like a mystery 20 MB.
-  final List<String> notes;
+  /// What changed in this release, labelled by area (TAMPILAN / API / FIX / …).
+  /// Built from `changes` when the manifest has it, else from the plain `notes`
+  /// list that releases up to 1.8.2 published.
+  final List<UpdateChange> changes;
 
   /// abi name -> asset, e.g. `{'arm64-v8a': AbiAsset(...)}`.
   final Map<String, AbiAsset> abis;
@@ -105,12 +182,27 @@ class UpdateInfo {
         if (v is Map) abis[k.toString()] = AbiAsset.fromJson(v.cast<String, dynamic>());
       });
     }
-    final rawNotes = json['notes'];
-    final notes = <String>[];
-    if (rawNotes is List) {
-      for (final n in rawNotes) {
-        final line = n?.toString().trim() ?? '';
-        if (line.isNotEmpty) notes.add(line);
+    // `changes` is the labelled list (kind + text); `notes` is what releases
+    // up to 1.8.2 published as plain strings and is still honoured.
+    final changes = <UpdateChange>[];
+    final rawChanges = json['changes'];
+    if (rawChanges is List) {
+      for (final c in rawChanges) {
+        if (c is Map) {
+          final change = UpdateChange.fromJson(c.cast<String, dynamic>());
+          if (change.text.isNotEmpty) changes.add(change);
+        } else if (c is String && c.trim().isNotEmpty) {
+          changes.add(UpdateChange.fromNote(c));
+        }
+      }
+    }
+    if (changes.isEmpty) {
+      final rawNotes = json['notes'];
+      if (rawNotes is List) {
+        for (final n in rawNotes) {
+          final line = n?.toString().trim() ?? '';
+          if (line.isNotEmpty) changes.add(UpdateChange.fromNote(line));
+        }
       }
     }
     return UpdateInfo(
@@ -120,7 +212,7 @@ class UpdateInfo {
       sha256: json['sha256']?.toString() ?? '',
       abis: abis,
       bytes: _bytesOf(json),
-      notes: notes,
+      changes: changes,
     );
   }
 

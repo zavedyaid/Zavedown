@@ -125,20 +125,21 @@ jobs:
           VCX="$(vc dist/zavedown-x86_64.apk)"
           echo "versionCodes: arm64=$VC64 arm32=$VC32 x86_64=$VCX"
 
-          # What changed in this release, straight from the commit subjects.
-          # The app's update popup lists these next to the download size, so a
-          # small "API + tampilan" patch does not look like a mystery 20 MB.
+          # What changed in this release, labelled by area (TAMPILAN / API /
+          # FITUR / FIX) from the commit subjects. `changes` is what the popup
+          # renders; `notes` stays plain text for clients older than 1.8.3.
           PREV="$(git describe --tags --abbrev=0 'HEAD^' 2>/dev/null || true)"
           if [ -n "$PREV" ]; then RANGE="$PREV..HEAD"; else RANGE="HEAD~8..HEAD"; fi
           # No `head` in the pipe: it closes the pipe early, git log dies with
           # SIGPIPE (141) and `set -o pipefail` aborts the whole release.
-          NOTES="$(git log -n 8 --pretty=format:'%s' "$RANGE" 2>/dev/null \
-            | python3 -c 'import json,sys; print(json.dumps([l.strip() for l in sys.stdin if l.strip()]))' \
+          CHANGES="$(git log -n 12 --pretty=format:'%s' "$RANGE" 2>/dev/null \
+            | python3 scripts/release_changes.py || true)"
+          if [ -z "$CHANGES" ]; then CHANGES="[]"; fi
+          NOTES="$(printf '%s' "$CHANGES" \
+            | python3 -c 'import json,sys; print(json.dumps([c["text"] for c in json.load(sys.stdin)]))' \
             || true)"
-          # `[ -z … ] && …` returns 1 when NOTES is non-empty, and `set -e`
-          # would abort the whole release right here — use an if block.
           if [ -z "$NOTES" ]; then NOTES="[]"; fi
-          echo "notes: $NOTES"
+          echo "changes: $CHANGES"
 
           cat > dist/latest.json <<EOF
           {
@@ -148,6 +149,7 @@ jobs:
             "sha256": "$SHA64",
             "size": $SZ64,
             "notes": $NOTES,
+            "changes": $CHANGES,
             "abis": {
               "arm64-v8a": { "url": "$BASE/zavedown-arm64-v8a.apk", "sha256": "$SHA64", "versionCode": $VC64, "size": $SZ64 },
               "armeabi-v7a": { "url": "$BASE/zavedown-armeabi-v7a.apk", "sha256": "$SHA32", "versionCode": $VC32, "size": $SZ32 },
