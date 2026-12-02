@@ -1002,11 +1002,17 @@ class _VideoPreviewState extends State<_VideoPreview> {
   bool _ready = false;
   bool _failed = false;
 
+  double _volume = 1;
+  bool _muted = false;
+  bool _dragging = false;
+  bool _fill = false;
+
   Future<void> _init() async {
     try {
       final vc = VideoPlayerController.networkUrl(Uri.parse(widget.url));
       await vc.initialize();
-      vc.setLooping(true);
+      vc.setLooping(false);
+      vc.addListener(_onTick);
       if (!mounted) {
         vc.dispose();
         return;
@@ -1021,30 +1027,239 @@ class _VideoPreviewState extends State<_VideoPreview> {
     }
   }
 
+  void _onTick() {
+    if (_mounted && _vc != null && !_dragging) setState(() {});
+  }
+
+  Widget _ctrl(IconData icon, VoidCallback onTap, {String? tooltip}) {
+    final button = GestureDetector(
+      onTap: onTap,
+      behavior: HitTestBehavior.opaque,
+      child: Padding(
+        padding: const EdgeInsets.all(6),
+        child: Icon(icon, size: 20, color: Colors.white),
+      ),
+    );
+    return tooltip == null ? button : Tooltip(message: tooltip, child: button);
+  }
+
+  bool get _mounted {
+    try {
+      return mounted;
+    } catch (_) {
+      return false;
+    }
+  }
+
   @override
   void dispose() {
+    _vc?.removeListener(_onTick);
     _vc?.dispose();
     super.dispose();
   }
 
+  Future<void> _togglePlay() async {
+    final vc = _vc;
+    if (vc == null) return;
+    if (vc.value.position >= vc.value.duration) {
+      await vc.seekTo(Duration.zero);
+      await vc.play();
+      return;
+    }
+    if (vc.value.isPlaying) {
+      await vc.pause();
+    } else {
+      await vc.play();
+    }
+  }
+
+  Future<void> _skip(Duration delta) async {
+    final vc = _vc;
+    if (vc == null) return;
+    final target = vc.value.position + delta;
+    final clamped = target < Duration.zero
+        ? Duration.zero
+        : (target > vc.value.duration ? vc.value.duration : target);
+    await vc.seekTo(clamped);
+  }
+
+  Future<void> _toggleMute() async {
+    final vc = _vc;
+    if (vc == null) return;
+    final next = !_muted;
+    setState(() => _muted = next);
+    await vc.setVolume(next ? 0 : _volume);
+  }
+
+  Future<void> _setVolume(double v) async {
+    final vc = _vc;
+    if (vc == null) return;
+    setState(() {
+      _volume = v;
+      _muted = v == 0;
+    });
+    await vc.setVolume(v);
+  }
+
+  static String _time(Duration d) {
+    final total = d.inSeconds;
+    final h = total ~/ 3600;
+    final m = (total % 3600) ~/ 60;
+    final s = total % 60;
+    return h > 0
+        ? '$h:${m.toString().padLeft(2, '0')}:${s.toString().padLeft(2, '0')}'
+        : '$m:${s.toString().padLeft(2, '0')}';
+  }
+
   @override
   Widget build(BuildContext context) {
-    if (_ready && _vc != null) {
-      return Stack(
-        alignment: Alignment.bottomCenter,
-        children: [
-          Center(
-            child: AspectRatio(
-              aspectRatio: _vc!.value.aspectRatio,
-              child: VideoPlayer(_vc!),
+    final vc = _vc;
+    if (_ready && vc != null) {
+      final value = vc.value;
+      final duration = value.duration;
+      final position = value.position > duration ? duration : value.position;
+      final maxMs = duration.inMilliseconds <= 0 ? 1.0 : duration.inMilliseconds.toDouble();
+      final posMs = position.inMilliseconds.toDouble().clamp(0.0, maxMs);
+
+      return Container(
+        color: Colors.black,
+        child: Column(
+          children: [
+            Expanded(
+              child: GestureDetector(
+                onTap: _togglePlay,
+                child: Stack(
+                  alignment: Alignment.center,
+                  children: [
+                    Center(
+                      child: SizedBox.expand(
+                        child: FittedBox(
+                          fit: _fill ? BoxFit.cover : BoxFit.contain,
+                          child: SizedBox(
+                            width: value.size.width <= 0 ? 1280 : value.size.width,
+                            height: value.size.height <= 0 ? 720 : value.size.height,
+                            child: VideoPlayer(vc),
+                          ),
+                        ),
+                      ),
+                    ),
+                    if (value.isBuffering)
+                      const SizedBox(
+                        width: 26,
+                        height: 26,
+                        child: CircularProgressIndicator(
+                            strokeWidth: 2, color: Colors.white),
+                      ),
+                    if (!value.isPlaying && !value.isBuffering)
+                      Container(
+                        width: 56,
+                        height: 56,
+                        decoration: BoxDecoration(
+                          color: ZavColors.accent,
+                          border: Border.all(color: Colors.white, width: 2),
+                        ),
+                        child: Icon(
+                          position >= duration && duration > Duration.zero
+                              ? Icons.replay
+                              : Icons.play_arrow,
+                          size: 32,
+                          color: Colors.white,
+                        ),
+                      ),
+                  ],
+                ),
+              ),
             ),
-          ),
-          VideoProgressIndicator(_vc!, allowScrubbing: true, colors: const VideoProgressColors(
-            playedColor: ZavColors.accent,
-            bufferedColor: Colors.white24,
-            backgroundColor: Colors.white10,
-          )),
-        ],
+            Container(
+              color: Colors.black.withValues(alpha: 0.85),
+              padding: const EdgeInsets.fromLTRB(6, 2, 6, 6),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  // Seek bar — drag to scrub, tap to jump.
+                  SliderTheme(
+                    data: SliderTheme.of(context).copyWith(
+                      trackHeight: 3,
+                      thumbShape:
+                          const RoundSliderThumbShape(enabledThumbRadius: 6),
+                      overlayShape:
+                          const RoundSliderOverlayShape(overlayRadius: 12),
+                      activeTrackColor: ZavColors.accent,
+                      inactiveTrackColor: Colors.white24,
+                      thumbColor: Colors.white,
+                      overlayColor: ZavColors.accent.withValues(alpha: 0.2),
+                    ),
+                    child: Slider(
+                      value: posMs,
+                      max: maxMs,
+                      onChangeStart: (_) => setState(() => _dragging = true),
+                      onChanged: (v) async {
+                        setState(() => _dragging = true);
+                        await vc.seekTo(Duration(milliseconds: v.round()));
+                      },
+                      onChangeEnd: (_) => setState(() => _dragging = false),
+                    ),
+                  ),
+                  Row(
+                    children: [
+                      _ctrl(
+                        value.isPlaying ? Icons.pause : Icons.play_arrow,
+                        _togglePlay,
+                        tooltip: value.isPlaying ? 'Pause' : 'Play',
+                      ),
+                      _ctrl(Icons.replay_10, () => _skip(const Duration(seconds: -10)),
+                          tooltip: 'Mundur 10 detik'),
+                      _ctrl(Icons.forward_10, () => _skip(const Duration(seconds: 10)),
+                          tooltip: 'Maju 10 detik'),
+                      Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 4),
+                        child: Text(
+                          '${_time(position)} / ${_time(duration)}',
+                          style: const TextStyle(
+                              fontFamily: 'DMMono',
+                              fontSize: 9.5,
+                              color: Colors.white),
+                        ),
+                      ),
+                      const Spacer(),
+                      _ctrl(
+                        _muted || _volume == 0
+                            ? Icons.volume_off
+                            : (_volume < 0.5 ? Icons.volume_down : Icons.volume_up),
+                        _toggleMute,
+                        tooltip: _muted ? 'Nyalakan suara' : 'Bisukan',
+                      ),
+                      SizedBox(
+                        width: 74,
+                        child: SliderTheme(
+                          data: SliderTheme.of(context).copyWith(
+                            trackHeight: 2,
+                            thumbShape:
+                                const RoundSliderThumbShape(enabledThumbRadius: 4),
+                            overlayShape:
+                                const RoundSliderOverlayShape(overlayRadius: 8),
+                            activeTrackColor: Colors.white,
+                            inactiveTrackColor: Colors.white24,
+                            thumbColor: ZavColors.accent,
+                          ),
+                          child: Slider(
+                            value: _muted ? 0 : _volume,
+                            onChanged: _setVolume,
+                          ),
+                        ),
+                      ),
+                      _ctrl(Icons.crop_free, () => setState(() {
+                        // Toggle between "fit" (contain) and "fill" by flipping
+                        // the aspect handling on the next build.
+                        _fill = !_fill;
+                      }), tooltip: 'Isi layar / pas layar'),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
       );
     }
     return GestureDetector(

@@ -391,8 +391,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                         letterSpacing: 0.4,
                         color: line)),
                 const SizedBox(height: 2),
-                Text('Kirim video ke bot, pilih kualitas di web, hasilnya balik '
-                    'lagi + tips biar tidak kekompres.',
+                Text('Upload video di app, pilih 1080p/720p 60fps, bot WhatsApp '
+                    'kirim hasilnya balik + tips biar tidak kekompres.',
                     style: TextStyle(
                         fontFamily: 'DMMono',
                         fontSize: 9.5,

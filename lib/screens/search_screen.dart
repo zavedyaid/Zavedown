@@ -86,21 +86,29 @@ class _SearchScreenState extends State<SearchScreen> {
     setState(() => _opening = true);
     try {
       MediaResult result;
-      if (hit.kind == SearchKind.photo && hit.directUrl != null) {
-        // No resolver needed: the picture itself is the download.
+      final direct = hit.directUrl;
+      if (direct != null && direct.isNotEmpty) {
+        // Audio (Audius) and photos (Openverse) download straight from the hit.
+        final isAudio = hit.kind == SearchKind.audio;
+        final isImage = hit.kind == SearchKind.photo;
+        final format = isAudio
+            ? 'MP3'
+            : (direct.toLowerCase().contains('.png') ? 'PNG' : 'JPG');
         result = MediaResult(
-          platform: 'photo',
+          platform: isAudio ? 'audius' : 'photo',
           title: hit.title,
           author: hit.author,
+          authorAvatar: hit.avatar,
           thumbnail: hit.thumb,
           sourceUrl: hit.url,
-          provider: 'openverse',
+          provider: hit.platform,
+          slides: isImage ? [direct] : const [],
           downloads: [
             DownloadOption(
-              label: 'Foto',
-              url: hit.directUrl!,
-              quality: 'image',
-              format: hit.directUrl!.toLowerCase().contains('.png') ? 'PNG' : 'JPG',
+              label: isAudio ? 'Audio · MP3' : 'Foto · $format',
+              url: direct,
+              quality: isAudio ? 'mp3' : 'image',
+              format: format,
             ),
           ],
         );
@@ -180,8 +188,10 @@ class _SearchScreenState extends State<SearchScreen> {
                                   Expanded(
                                     child: Text(
                                       _kind == SearchKind.photo
-                                          ? 'Foto Creative Commons (Openverse)'
-                                          : 'Video YouTube + audio M4A',
+                                          ? 'Foto Wikimedia + Openverse'
+                                          : _kind == SearchKind.audio
+                                              ? 'Audio Audius + YouTube'
+                                              : 'TikTok + YouTube',
                                       style: TextStyle(
                                           fontFamily: 'DMMono',
                                           fontSize: 9.5,
@@ -233,10 +243,15 @@ class _SearchScreenState extends State<SearchScreen> {
                           const SizedBox(height: 6),
                           Text(
                             _kind == SearchKind.photo
-                                ? 'Sumber: Openverse — lisensi tiap foto '
-                                    'ditampilkan di kartunya.'
-                                : 'Sumber: Invidious (YouTube). Ketuk hasil '
-                                    'untuk memilih format & kualitas.',
+                                ? 'Sumber: Wikimedia Commons + Openverse — '
+                                    'lisensi tiap foto ada di kartunya.'
+                                : _kind == SearchKind.audio
+                                    ? 'Sumber: Audius + YouTube. Instagram & '
+                                        'Pinterest belum bisa dicari tanpa login — '
+                                        'tempel link-nya di Beranda.'
+                                    : 'Sumber: TikTok (kalau jaringanmu lolos) + '
+                                        'YouTube. Instagram & Pinterest: tempel '
+                                        'link di Beranda.',
                             style: TextStyle(
                                 fontFamily: 'DMMono',
                                 fontSize: 9.5,

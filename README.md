@@ -37,8 +37,11 @@ Digenerate oleh `tool/gen_icon.py`.
 ## Fitur
 
 - **Cari di dalam app** — ketik kata kunci, pilih tab Video / Foto / Audio.
-  Video & audio dari YouTube (Invidious), foto Creative Commons dari Openverse
-  (lisensi ikut ditampilkan). Hasil ketuk langsung masuk ke layar hasil.
+  Video dari TikTok (tikwm) + YouTube (Invidious), audio dari Audius + YouTube,
+  foto Creative Commons dari Openverse (lisensi ikut ditampilkan). Instagram &
+  Pinterest belum punya pencarian tanpa login — link-nya tetap didukung.
+- **Video player lengkap** — play/pause (tap video atau tombol), geser timeline,
+  maju/mundur 10 detik, slider volume + mute, dan mode isi layar.
 - **Postingan slide** — semua foto disimpan sebagai **ZIP** (plus `caption.txt`),
   atau dirender jadi **video MP4** di HP (MediaCodec, tanpa ffmpeg), durasi per
   foto diatur di Pengaturan.
@@ -46,6 +49,9 @@ Digenerate oleh `tool/gen_icon.py`.
   thumbnail). TeraBox sekarang menolak unduhan anonim, jadi download butuh
   cookie akun (`ndus`) yang ditempel di Pengaturan; tanpa itu app menjelaskan
   alasannya alih-alih gagal diam-diam.
+- **Status HD** — upload video di app, pilih 1080p 60fps / 720p 60fps, server
+  panel yang render (ffmpeg), lalu bot WhatsApp mengirim hasilnya balik ke chat
+  lengkap dengan langkah biar status tidak kekompres.
 - **Link media langsung** — URL `.mp4/.mp3/.jpg` dari host apa pun tetap bisa
   diunduh.
 - **Preview lengkap** — begitu link berhasil, tampil cover / video (tap to

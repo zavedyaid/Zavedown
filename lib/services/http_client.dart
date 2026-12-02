@@ -19,6 +19,17 @@ const kAppUA = 'ZaveDown/1.0 (Android)';
 const kScrapeApiBase = 'https://api.siputzx.my.id';
 const kInvidiousBase = 'https://yt.chocolatemoo53.com';
 
+/// Status HD: the render service (am panel) and the WhatsApp bot that sends
+/// the finished file back. Both overridable with --dart-define.
+const kStatusHdApi = String.fromEnvironment(
+  'STATUS_HD_API',
+  defaultValue: 'https://am.zavedya.id/statushd',
+);
+const kStatusHdBot = String.fromEnvironment(
+  'STATUS_HD_BOT',
+  defaultValue: '84899084251',
+);
+
 class HttpError implements Exception {
   HttpError(this.message, [this.status]);
   final String message;

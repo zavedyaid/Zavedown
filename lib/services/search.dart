@@ -6,14 +6,12 @@ import 'http_client.dart';
 /// Cross-platform media search, entirely on-device.
 ///
 /// Sources that answer without a login or an API key:
-///   video / audio -> the Invidious instance (`/api/v1/search`) — YouTube is
-///                    also where the audio comes from, since every hit resolves
-///                    to an M4A track as well as the MP4.
-///   foto          -> Openverse (Creative-Commons photos from Flickr, Wikimedia,
-///                    museums …) with the license shown next to each hit.
+///   video  -> TikTok (tikwm, best-effort) + YouTube (Invidious)
+///   audio  -> Audius (free API, direct MP3) + YouTube (audio track)
+///   foto   -> Openverse (Creative-Commons photos, license included)
 ///
-/// TikTok/Instagram/Facebook search needs a logged-in session, so it is not
-/// offered here rather than showing a broken tab.
+/// Instagram and Pinterest have no anonymous search endpoint; their links stay
+/// supported on the home screen, just not searchable from here.
 class MediaSearch {
   const MediaSearch({this.invidiousBase = kInvidiousBase});
 
@@ -26,14 +24,25 @@ class MediaSearch {
     if (q.isEmpty) return const [];
     switch (kind) {
       case SearchKind.video:
+        return _merge([_tiktok(q), _youtube(q)]);
       case SearchKind.audio:
-        return _youtube(q);
+        return _merge([_audius(q), _youtube(q, asAudio: true)]);
       case SearchKind.photo:
-        return _openverse(q);
+        return _merge([_commons(q), _openverse(q)]);
     }
   }
 
-  Future<List<SearchHit>> _youtube(String q) async {
+  /// Runs the sources in parallel; one being blocked must not sink the rest.
+  Future<List<SearchHit>> _merge(List<Future<List<SearchHit>>> sources) async {
+    final results = await Future.wait(
+      sources.map((f) => f.catchError((_) => const <SearchHit>[])),
+    );
+    return results.expand((list) => list).toList();
+  }
+
+  // ------------------------------------------------------------- youtube ---
+
+  Future<List<SearchHit>> _youtube(String q, {bool asAudio = false}) async {
     final json = await _getJson(
       '$invidiousBase/api/v1/search?q=${Uri.encodeQueryComponent(q)}&type=video&page=1',
     );
@@ -45,7 +54,7 @@ class MediaSearch {
       if (id == null || id.isEmpty) continue;
       out.add(SearchHit(
         platform: 'youtube',
-        kind: SearchKind.video,
+        kind: asAudio ? SearchKind.audio : SearchKind.video,
         title: raw['title']?.toString() ?? 'YouTube',
         url: 'https://www.youtube.com/watch?v=$id',
         author: raw['author']?.toString(),
@@ -53,6 +62,118 @@ class MediaSearch {
         thumb: _thumb(raw['videoThumbnails']),
         duration: Duration(seconds: _int(raw['lengthSeconds'])),
         views: _int(raw['viewCount']),
+      ));
+    }
+    return out;
+  }
+
+  // --------------------------------------------------------------- tikwm ---
+
+  /// tikwm sits behind Cloudflare: on some networks (server IPs especially) the
+  /// request is challenged, on most phones it goes through. Failure = empty.
+  Future<List<SearchHit>> _tiktok(String q) async {
+    final json = await _getJson(
+      'https://www.tikwm.com/api/feed/search'
+      '?keywords=${Uri.encodeQueryComponent(q)}&count=12',
+    );
+    if (json is! Map) return const [];
+    final data = json['data'];
+    final videos = data is Map ? data['videos'] : (data is List ? data : null);
+    if (videos is! List) return const [];
+    final out = <SearchHit>[];
+    for (final raw in videos) {
+      if (raw is! Map) continue;
+      final id = raw['video_id']?.toString();
+      final author = raw['author'];
+      final user = author is Map ? author['unique_id']?.toString() : null;
+      if (id == null || id.isEmpty || user == null) continue;
+      out.add(SearchHit(
+        platform: 'tiktok',
+        kind: SearchKind.video,
+        title: (raw['title'] ?? 'TikTok').toString(),
+        url: 'https://www.tiktok.com/@$user/video/$id',
+        author: user,
+        avatar: author is Map ? author['avatar']?.toString() : null,
+        thumb: raw['cover']?.toString() ?? raw['origin_cover']?.toString(),
+        duration: Duration(seconds: _int(raw['duration'])),
+        views: _int(raw['play_count']),
+      ));
+    }
+    return out;
+  }
+
+  // -------------------------------------------------------------- audius ---
+
+  Future<List<SearchHit>> _audius(String q) async {
+    final json = await _getJson(
+      'https://api.audius.co/v1/tracks/search'
+      '?query=${Uri.encodeQueryComponent(q)}&limit=20',
+    );
+    final data = json is Map ? json['data'] : null;
+    if (data is! List) return const [];
+    final out = <SearchHit>[];
+    for (final raw in data) {
+      if (raw is! Map) continue;
+      final id = raw['id']?.toString();
+      if (id == null || id.isEmpty) continue;
+      final user = raw['user'];
+      final artwork = raw['artwork'];
+      out.add(SearchHit(
+        platform: 'audius',
+        kind: SearchKind.audio,
+        title: (raw['title'] ?? 'Track').toString(),
+        url: 'https://audius.co/track/$id',
+        directUrl: 'https://api.audius.co/v1/tracks/$id/stream?app_name=ZaveDown',
+        author: user is Map ? user['name']?.toString() : null,
+        thumb: artwork is Map
+            ? (artwork['480x480'] ?? artwork['150x150'])?.toString()
+            : null,
+        duration: Duration(seconds: _int(raw['duration'])),
+      ));
+    }
+    return out;
+  }
+
+  // ----------------------------------------------------------- openverse ---
+
+  /// Wikimedia Commons: free, no key, and it carries the author + license in
+  /// `extmetadata` — the most dependable photo source here.
+  Future<List<SearchHit>> _commons(String q) async {
+    final json = await _getJson(
+      'https://commons.wikimedia.org/w/api.php?action=query&generator=search'
+      '&gsrsearch=${Uri.encodeQueryComponent('filetype:bitmap $q')}'
+      '&gsrnamespace=6&gsrlimit=20'
+      '&prop=imageinfo&iiprop=url%7Cextmetadata&iiurlwidth=800&format=json',
+      // Wikimedia's API policy wants a real client identity; a browser UA gets
+      // throttled much faster (429).
+      userAgent: 'ZaveDown/1.8 (+https://github.com/zavedyaid/zavedown)',
+    );
+    final query = json is Map ? json['query'] : null;
+    final pages = query is Map ? query['pages'] : null;
+    if (pages is! Map) return const [];
+    final out = <SearchHit>[];
+    for (final page in pages.values) {
+      if (page is! Map) continue;
+      final info = page['imageinfo'];
+      if (info is! List || info.isEmpty) continue;
+      final image = info.first;
+      if (image is! Map) continue;
+      final thumb = image['thumburl']?.toString() ?? image['url']?.toString();
+      final full = image['url']?.toString() ?? thumb;
+      if (full == null || !full.startsWith('http')) continue;
+      final meta = image['extmetadata'];
+      final artist = meta is Map ? _strip(meta['Artist']?['value']) : null;
+      final license = meta is Map ? _strip(meta['LicenseShortName']?['value']) : null;
+      final title = _strip(page['title']?.toString()) ?? 'Foto';
+      out.add(SearchHit(
+        platform: 'wikimedia',
+        kind: SearchKind.photo,
+        title: title.replaceFirst(RegExp(r'^File:\s*'), ''),
+        url: image['descriptionurl']?.toString() ?? full,
+        directUrl: full,
+        author: artist,
+        thumb: thumb,
+        license: license,
       ));
     }
     return out;
@@ -84,16 +205,43 @@ class MediaSearch {
     return out;
   }
 
-  Future<Object?> _getJson(String url) async {
-    final res = await getUrl(
-      url,
-      headers: browserHeaders(extra: {'Accept': 'application/json'}),
-      timeout: _timeout,
-    );
-    if (res.statusCode < 200 || res.statusCode >= 300) {
-      throw HttpError('Pencarian balas ${res.statusCode}', res.statusCode);
+  Future<Object?> _getJson(String url, {String? userAgent}) async {
+    // One retry: Openverse/Wikimedia answer 429/401 for a burst, then recover.
+    Object? lastError;
+    for (var attempt = 0; attempt < 2; attempt++) {
+      try {
+        final res = await getUrl(
+          url,
+          headers: {
+            ...browserHeaders(extra: {'Accept': 'application/json'}),
+            if (userAgent != null) 'User-Agent': userAgent,
+          },
+          timeout: _timeout,
+        );
+        if (res.statusCode < 200 || res.statusCode >= 300) {
+          throw HttpError('Pencarian balas ${res.statusCode}', res.statusCode);
+        }
+        return jsonDecode(utf8.decode(res.bodyBytes));
+      } on HttpError catch (e) {
+        lastError = e;
+        if (e.status != 429 && e.status != 401 && e.status != 403) rethrow;
+        await Future<void>.delayed(Duration(milliseconds: 700 * (attempt + 1)));
+      }
     }
-    return jsonDecode(utf8.decode(res.bodyBytes));
+    throw lastError ?? HttpError('Pencarian gagal');
+  }
+
+  /// Strips the HTML Wikimedia puts in `extmetadata` (artist links etc.).
+  static String? _strip(Object? raw) {
+    if (raw == null) return null;
+    final text = raw
+        .toString()
+        .replaceAll(RegExp(r'<[^>]*>'), '')
+        .replaceAll('&amp;', '&')
+        .replaceAll('&quot;', '"')
+        .replaceAll('&#039;', "'")
+        .trim();
+    return text.isEmpty ? null : text;
   }
 
   static String? _thumb(Object? raw) {
