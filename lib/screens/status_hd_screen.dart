@@ -316,25 +316,27 @@ class _StatusHdScreenState extends State<StatusHdScreen> {
                             const SizedBox(height: 10),
                             // Tombol ini selalu ada: kirim kode ke bot untuk
                             // minta videonya (bot bilang "masih render" kalau
-                            // belum selesai).
-                            NeoButton(
-                              label: 'Kirim kode ke bot',
-                              icon: Icons.chat_bubble_outline,
-                              filled: job?.isDone == true,
-                              expand: true,
-                              onTap: () =>
-                                  _open(Uri.parse(_hd.whatsappLink(session.code))),
-                            ),
-                            const SizedBox(height: 4),
-                            Text(
-                              'Chat bot terbuka dengan ".statushd ${session.code}" '
-                              'sudah terisi — tekan kirim.',
-                              style: TextStyle(
-                                  fontFamily: 'DMMono',
-                                  fontSize: 9.5,
-                                  height: 1.5,
-                                  color: sub),
-                            ),
+                            // belum selesai). Sembunyikan waktu render selesai
+                            // supaya tidak dobel dengan tombol di bagian SELESAI.
+                            if (job?.isDone != true) ...[
+                              NeoButton(
+                                label: 'Kirim kode ke bot',
+                                icon: Icons.chat_bubble_outline,
+                                expand: true,
+                                onTap: () => _open(
+                                    Uri.parse(_hd.whatsappLink(session.code))),
+                              ),
+                              const SizedBox(height: 4),
+                              Text(
+                                'Chat bot terbuka dengan ".statushd ${session.code}" '
+                                'sudah terisi — tekan kirim.',
+                                style: TextStyle(
+                                    fontFamily: 'DMMono',
+                                    fontSize: 9.5,
+                                    height: 1.5,
+                                    color: sub),
+                              ),
+                            ],
                             const SizedBox(height: 12),
                             if (job == null || job.isError) ...[
                               Row(
