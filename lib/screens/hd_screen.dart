@@ -3,6 +3,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
+import 'package:http/http.dart' as http;
 import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
 
@@ -46,6 +47,7 @@ class _HdScreenState extends State<HdScreen> {
   bool _uploading = false;
   double _uploadProgress = 0;
   bool _downloading = false;
+  double _downloadProgress = 0;
   StatusHdSession? _session;
   StatusHdJob? _job;
   Timer? _timer;
@@ -180,18 +182,38 @@ class _HdScreenState extends State<HdScreen> {
   }
 
   Future<void> _downloadResult(String code, StatusHdJob job) async {
-    setState(() => _downloading = true);
+    setState(() {
+      _downloading = true;
+      _downloadProgress = 0;
+    });
     try {
       final url = job.result ?? _hd.resultUrl(code, quality: 'hd2x', download: true);
-      final res = await httpClient
-          .get(Uri.parse(url))
-          .timeout(const Duration(minutes: 5));
+      final req = http.Request('GET', Uri.parse(url));
+      final res = await httpClient.send(req).timeout(const Duration(seconds: 60));
       if (res.statusCode != 200) {
         throw HttpError('Gagal ambil hasil (${res.statusCode})', res.statusCode);
       }
+      final total = res.contentLength ?? 0;
       final stamp = DateTime.now().millisecondsSinceEpoch;
       final file = await _target('hd-$stamp.mp4');
-      await file.writeAsBytes(res.bodyBytes, flush: true);
+      final sink = file.openWrite();
+      var received = 0;
+      try {
+        await for (final chunk in res.stream) {
+          sink.add(chunk);
+          received += chunk.length;
+          if (total > 0 && mounted) {
+            final p = (received / total).clamp(0.0, 1.0);
+            // Batasi repaint: cukup tiap ~2%.
+            if (p - _downloadProgress > 0.02 || p >= 1) {
+              setState(() => _downloadProgress = p);
+            }
+          }
+        }
+        await sink.flush();
+      } finally {
+        await sink.close();
+      }
       if (!mounted) return;
       setState(() => _savedVideoPath = file.path);
       zavToast(context, 'Hasil HD disimpan: ${file.path}');
@@ -452,11 +474,13 @@ class _HdScreenState extends State<HdScreen> {
             ),
             const SizedBox(height: 8),
             NeoButton(
-              label: _uploading
-                  ? 'Upload ${(_uploadProgress * 100).round()}%'
-                  : (job != null && job.isRunning
-                      ? 'Render ${job.percent}%'
-                      : 'Jadikan HD'),
+              label: _downloading
+                  ? 'Ambil hasil ${(_downloadProgress * 100).round()}%'
+                  : (_uploading
+                      ? 'Upload ${(_uploadProgress * 100).round()}%'
+                      : (job != null && job.isRunning
+                          ? 'Render ${job.percent}%'
+                          : 'Jadikan HD')),
               icon: Icons.hd_outlined,
               filled: true,
               expand: true,

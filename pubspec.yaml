@@ -1,7 +1,7 @@
 name: zavedown
 description: "ZaveDown - downloader all-in-one, resolusi langsung di HP."
 publish_to: 'none'
-version: 1.10.0+11000
+version: 1.10.1+11001
 
 environment:
   sdk: ^3.14.0

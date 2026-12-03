@@ -45,6 +45,15 @@ class _PosterScreenState extends State<PosterScreen> {
   String? _error;
   bool _saving = false;
 
+  // Karakter (potongan orang) — kartu lagu digambar di belakangnya.
+  Uint8List? _character;
+  bool _useCharacter = true;
+  bool _cutting = false;
+
+  // Atur posisi kartu: X, Y, Z (zoom) + kemiringan per sumbu.
+  List<PosterAdjust> _adjusts = List<PosterAdjust>.filled(4, const PosterAdjust());
+  int _selected = 0;
+
   @override
   void dispose() {
     for (final c in _controllers) {
@@ -75,10 +84,40 @@ class _PosterScreenState extends State<PosterScreen> {
         _photoName = picked.name;
         _canvas = PosterCanvas.forRatio(w / h);
         _tracks = const [];
+        _character = null;
+        _adjusts = List<PosterAdjust>.filled(4, const PosterAdjust());
       });
+      _cutout(picked.path);
     } catch (e) {
       if (mounted) setState(() => _error = e.toString());
     }
+  }
+
+  /// Potong orang dari foto (ML Kit di Android) supaya kartu bisa di belakang
+  /// karakternya. Kalau gagal (tidak ada orang / device tak mendukung), poster
+  /// tetap jalan tanpa karakter.
+  Future<void> _cutout(String path) async {
+    setState(() => _cutting = true);
+    String? cut;
+    try {
+      cut = await const VideoPicker().cutout(path);
+    } catch (_) {
+      cut = null;
+    }
+    Uint8List? bytes;
+    if (cut != null) {
+      try {
+        bytes = await File(cut).readAsBytes();
+      } catch (_) {
+        bytes = null;
+      }
+    }
+    if (!mounted) return;
+    setState(() {
+      _character = bytes != null && bytes.isNotEmpty ? bytes : null;
+      _useCharacter = _character != null;
+      _cutting = false;
+    });
   }
 
   Future<void> _build() async {
@@ -347,6 +386,8 @@ class _PosterScreenState extends State<PosterScreen> {
                         canvas: canvas,
                         photo: photo,
                         tracks: _tracks,
+                        character: _useCharacter ? _character : null,
+                        adjusts: _adjusts,
                       ),
                       const SizedBox(height: 12),
                       Row(
@@ -384,6 +425,8 @@ class _PosterScreenState extends State<PosterScreen> {
                             height: 1.5,
                             color: sub),
                       ),
+                      const SizedBox(height: 18),
+                      _arrangeSection(line, sub),
                     ],
                     if (_error != null) ...[
                       const SizedBox(height: 12),
@@ -403,6 +446,154 @@ class _PosterScreenState extends State<PosterScreen> {
       ),
     );
   }
+  /// Panel atur kartu: pilih kartu, lalu geser di sumbu X/Y/Z dan miringkan.
+  Widget _arrangeSection(Color line, Color sub) {
+    final adj = _adjusts[_selected];
+    void set(PosterAdjust next) {
+      final list = [..._adjusts];
+      list[_selected] = next;
+      setState(() => _adjusts = list);
+    }
+
+    Widget slider(
+      String label,
+      double value,
+      double min,
+      double max,
+      ValueChanged<double> onChanged,
+    ) =>
+        Padding(
+          padding: const EdgeInsets.only(bottom: 6),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Text(label,
+                      style: TextStyle(
+                          fontFamily: 'DMMono', fontSize: 10, color: sub)),
+                  const Spacer(),
+                  Text(value.toStringAsFixed(2),
+                      style: TextStyle(
+                          fontFamily: 'DMMono', fontSize: 10, color: line)),
+                ],
+              ),
+              SliderTheme(
+                data: SliderTheme.of(context).copyWith(
+                  trackHeight: 3,
+                  thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 7),
+                  overlayShape: SliderComponentShape.noOverlay,
+                ),
+                child: Slider(
+                  value: value.clamp(min, max),
+                  min: min,
+                  max: max,
+                  activeColor: ZavColors.accent,
+                  inactiveColor: sub.withValues(alpha: 0.3),
+                  onChanged: onChanged,
+                ),
+              ),
+            ],
+          ),
+        );
+
+    return NeoCard(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text('3 · ATUR KARTU',
+              style: TextStyle(
+                  fontFamily: 'Anton',
+                  fontSize: 15,
+                  letterSpacing: 0.5,
+                  color: line)),
+          const SizedBox(height: 4),
+          Text(
+            'Pilih kartu, lalu geser di sumbu X / Y / Z (zoom) dan miringkan. '
+            'Kartu selalu di belakang karakter.',
+            style: TextStyle(
+                fontFamily: 'DMMono', fontSize: 10, height: 1.5, color: sub),
+          ),
+          const SizedBox(height: 10),
+          Row(
+            children: [
+              for (var i = 0; i < 4; i++) ...[
+                Expanded(
+                  child: NeoButton(
+                    label: '${i + 1}',
+                    small: true,
+                    filled: _selected == i,
+                    expand: true,
+                    onTap: () => setState(() => _selected = i),
+                  ),
+                ),
+                if (i < 3) const SizedBox(width: 6),
+              ],
+            ],
+          ),
+          const SizedBox(height: 10),
+          if (_character != null)
+            Row(
+              children: [
+                Expanded(
+                  child: Text('Karakter di depan kartu',
+                      style: TextStyle(
+                          fontFamily: 'DMMono', fontSize: 10.5, color: line)),
+                ),
+                Switch(
+                  value: _useCharacter,
+                  activeThumbColor: ZavColors.accent,
+                  onChanged: (v) => setState(() => _useCharacter = v),
+                ),
+              ],
+            )
+          else if (_cutting)
+            Text('Memotong karakter dari foto…',
+                style: TextStyle(
+                    fontFamily: 'DMMono', fontSize: 10, color: sub))
+          else
+            Text(
+              'Karakter tidak terdeteksi — kartu tetap bisa diatur posisinya.',
+              style: TextStyle(
+                  fontFamily: 'DMMono', fontSize: 10, height: 1.5, color: sub),
+            ),
+          const SizedBox(height: 8),
+          slider('Geser X', adj.dx, -0.4, 0.4, (v) => set(adj.copyWith(dx: v))),
+          slider('Geser Y', adj.dy, -0.4, 0.4, (v) => set(adj.copyWith(dy: v))),
+          slider('Zoom Z', adj.dz, -0.45, 0.9, (v) => set(adj.copyWith(dz: v))),
+          slider('Miring kiri-kanan', adj.rotY, -50, 50,
+              (v) => set(adj.copyWith(rotY: v))),
+          slider('Naik-turun', adj.rotX, -35, 35,
+              (v) => set(adj.copyWith(rotX: v))),
+          slider('Putar', adj.rotZ, -40, 40,
+              (v) => set(adj.copyWith(rotZ: v))),
+          const SizedBox(height: 4),
+          Row(
+            children: [
+              Expanded(
+                child: NeoButton(
+                  label: 'Reset kartu ${_selected + 1}',
+                  small: true,
+                  expand: true,
+                  onTap: () => set(const PosterAdjust()),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: NeoButton(
+                  label: 'Reset semua',
+                  small: true,
+                  expand: true,
+                  onTap: () => setState(() =>
+                      _adjusts = List<PosterAdjust>.filled(4, const PosterAdjust())),
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
 }
 
 class _Preview extends StatelessWidget {
@@ -411,12 +602,16 @@ class _Preview extends StatelessWidget {
     required this.canvas,
     required this.photo,
     required this.tracks,
+    this.character,
+    this.adjusts = const [],
   });
 
   final GlobalKey shotKey;
   final PosterCanvas canvas;
   final Uint8List photo;
   final List<PosterTrack> tracks;
+  final Uint8List? character;
+  final List<PosterAdjust> adjusts;
 
   @override
   Widget build(BuildContext context) {
@@ -441,6 +636,15 @@ class _Preview extends StatelessWidget {
                   photo: photo,
                   tracks: tracks,
                   canvas: canvas,
+                  character: character,
+                  adjusts: adjusts.isEmpty
+                      ? const [
+                          PosterAdjust(),
+                          PosterAdjust(),
+                          PosterAdjust(),
+                          PosterAdjust()
+                        ]
+                      : adjusts,
                 ),
               ),
             ),

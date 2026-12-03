@@ -11,7 +11,7 @@ import 'media_mux.dart';
 import 'storage.dart';
 
 class DownloadProgress {
-  const DownloadProgress(this.received, this.total, {this.speed = 0});
+  const DownloadProgress(this.received, this.total, {this.speed = 0, this.overall});
   final int received;
   final int total;
 
@@ -19,10 +19,15 @@ class DownloadProgress {
   /// measurement lands (the UI then just omits it).
   final int speed;
 
-  double? get fraction => total > 0 ? received / total : null;
+  /// Progres gabungan seluruh tugas (0..1). Dipakai video yang butuh dua
+  /// unduhan (video + audio) plus penggabungan, supaya bar tidak mentok 100%
+  /// pas video selesai lalu diam lama waktu audio + mux jalan.
+  final double? overall;
 
-  int get percent =>
-      total > 0 ? ((received / total) * 100).clamp(0, 100).round() : 0;
+  double? get fraction =>
+      overall ?? (total > 0 ? received / total : null);
+
+  int get percent => ((fraction ?? 0) * 100).clamp(0, 100).round();
 
   /// `1,2 MB / 5,4 MB` — the download size the user asked to see, like the APK
   /// updater shows. Falls back to the bytes received when the server sends no
@@ -142,13 +147,29 @@ class FileDownloader {
     final audioExt = (option.audioFormat ?? 'M4A').toLowerCase();
     final audioTmp = File('$dir/.zav-$stamp.audio.$audioExt');
 
+    // Progres gabungan: video 0–70%, audio 70–94%, mux 96–99%. Tanpa ini bar
+    // mentok 100% pas video kelar, padahal audio + penggabungan masih jalan
+    // (persis yang bikin unduhan video kerasa "diam lama di 100%").
+    void Function(DownloadProgress)? span(double from, double to) {
+      if (onProgress == null) return null;
+      return (p) {
+        final f = p.fraction ?? 0;
+        onProgress(DownloadProgress(
+          p.received,
+          p.total,
+          speed: p.speed,
+          overall: from + (to - from) * f,
+        ));
+      };
+    }
+
     try {
       onStage?.call('Mengunduh video');
       await _fetch(
         option.url,
         videoTmp,
         headers: option.headers,
-        onProgress: onProgress,
+        onProgress: span(0, 0.70),
         shouldCancel: shouldCancel,
       );
       if (shouldCancel?.call() ?? false) return videoTmp;
@@ -157,12 +178,13 @@ class FileDownloader {
       await _fetch(
         option.audioUrl!,
         audioTmp,
-        onProgress: onProgress,
+        onProgress: span(0.70, 0.94),
         shouldCancel: shouldCancel,
       );
       if (shouldCancel?.call() ?? false) return videoTmp;
 
-      onStage?.call('Menggabung suara');
+      onProgress?.call(const DownloadProgress(0, 0, overall: 0.96));
+      onStage?.call('Menggabung suara (jangan tutup app)');
       try {
         final muxed = await MediaMux.remux(
           video: videoTmp.path,
@@ -171,6 +193,7 @@ class FileDownloader {
         );
         await _quietDelete(videoTmp);
         await _quietDelete(audioTmp);
+        onProgress?.call(const DownloadProgress(0, 0, overall: 1));
         return File(muxed);
       } catch (e) {
         debugPrint('ZaveDown: gabung audio gagal -> $e');

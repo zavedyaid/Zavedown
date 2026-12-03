@@ -102,20 +102,75 @@ const posterPoses = <PosterPose>[
   PosterPose(850 / 1080, 1241 / 1920, 18, 5, -4, 0.84),
 ];
 
-/// Poster jadi: foto + 4 kartu pemutar musik 3D. Widget murni (tanpa I/O)
-/// supaya bisa dites lewat golden test.
+/// Penyesuaian satu kartu: geser (x, y), kedalaman/zoom (z), dan kemiringan.
+/// Semua pakai satuan pecahan kanvas supaya tetap proporsional di rasio apa pun.
+class PosterAdjust {
+  const PosterAdjust({
+    this.dx = 0,
+    this.dy = 0,
+    this.dz = 0,
+    this.rotX = 0,
+    this.rotY = 0,
+    this.rotZ = 0,
+  });
+
+  /// Geser kiri/kanan & atas/bawah (pecahan lebar/tinggi kanvas).
+  final double dx;
+  final double dy;
+
+  /// Sumbu Z: negatif = lebih jauh (kartu mengecil), positif = lebih dekat.
+  final double dz;
+
+  /// Derajat tambahan per sumbu.
+  final double rotX;
+  final double rotY;
+  final double rotZ;
+
+  bool get isDefault =>
+      dx == 0 && dy == 0 && dz == 0 && rotX == 0 && rotY == 0 && rotZ == 0;
+
+  PosterAdjust copyWith({
+    double? dx,
+    double? dy,
+    double? dz,
+    double? rotX,
+    double? rotY,
+    double? rotZ,
+  }) =>
+      PosterAdjust(
+        dx: dx ?? this.dx,
+        dy: dy ?? this.dy,
+        dz: dz ?? this.dz,
+        rotX: rotX ?? this.rotX,
+        rotY: rotY ?? this.rotY,
+        rotZ: rotZ ?? this.rotZ,
+      );
+}
+
+/// Poster jadi: foto + 4 kartu pemutar musik 3D, plus (opsional) karakter yang
+/// menimpa kartu. Widget murni (tanpa I/O) supaya bisa dites.
 class PosterComposer extends StatelessWidget {
   const PosterComposer({
     super.key,
     required this.photo,
     required this.tracks,
     required this.canvas,
+    this.character,
+    this.adjusts = const [PosterAdjust(), PosterAdjust(), PosterAdjust(), PosterAdjust()],
     this.darken = 0.10,
   });
 
   final Uint8List photo;
+
+  /// PNG transparan (potongan orang). Kalau ada, kartu digambar DI BELAKANGNYA.
+  final Uint8List? character;
+
   final List<PosterTrack> tracks;
   final PosterCanvas canvas;
+
+  /// Penyesuaian per kartu (index 0..3).
+  final List<PosterAdjust> adjusts;
+
   final double darken;
 
   static final double _groupCenterY = posterPoses.fold<double>(0, (sum, p) => sum + p.fy) /
@@ -145,7 +200,16 @@ class PosterComposer extends StatelessWidget {
               Positioned.fill(
                 child: ColoredBox(color: Colors.black.withValues(alpha: darken)),
               ),
+            // Kartu digambar dulu: kalau ada karakter, dia yang menimpa kartu.
             for (var i = 0; i < 4; i++) _card(i, k, w, h),
+            if (character != null)
+              Positioned.fill(
+                child: Image.memory(
+                  character!,
+                  fit: BoxFit.cover,
+                  gaplessPlayback: true,
+                ),
+              ),
           ],
         ),
       ),
@@ -154,24 +218,27 @@ class PosterComposer extends StatelessWidget {
 
   Widget _card(int i, double k, double w, double h) {
     final pose = posterPoses[i];
+    final adj = i < adjusts.length ? adjusts[i] : const PosterAdjust();
     final cw = 420 * k;
     final ch = 700 * k;
     // Grup kartu di acuan 9:16 agak ke atas; di rasio lain (1:1, 4:5, 16:9)
     // digeser sedikit ke tengah biar margin atas/bawah seimbang.
     final shiftY = (0.5 - _groupCenterY) * 0.8;
-    final cy = (pose.fy + shiftY) * h;
+    final cx = (pose.fx + adj.dx) * w;
+    final cy = (pose.fy + shiftY + adj.dy) * h;
+    final zoom = (1 + adj.dz).clamp(0.35, 2.2);
     final track = tracks.isEmpty ? PosterTrack(query: '', title: 'Judul', artist: 'Artis') : tracks[i % tracks.length];
     final m = Matrix4.identity()
       ..setEntry(3, 2, 1 / (1700 * k))
-      ..rotateY(pose.yaw * pi / 180)
-      ..rotateX(pose.pitch * pi / 180)
-      ..rotateZ(pose.roll * pi / 180);
+      ..rotateY((pose.yaw + adj.rotY) * pi / 180)
+      ..rotateX((pose.pitch + adj.rotX) * pi / 180)
+      ..rotateZ((pose.roll + adj.rotZ) * pi / 180);
 
     return Positioned(
-      left: pose.fx * w - cw / 2,
-      top: cy - ch / 2,
-      width: cw,
-      height: ch,
+      left: cx - cw * zoom / 2,
+      top: cy - ch * zoom / 2,
+      width: cw * zoom,
+      height: ch * zoom,
       child: Transform(
         alignment: Alignment.center,
         transform: m,

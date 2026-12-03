@@ -4,6 +4,8 @@ import android.Manifest
 import android.app.Activity
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
@@ -15,6 +17,7 @@ import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 import java.io.File
+import java.io.FileOutputStream
 import java.util.concurrent.Executors
 
 /**
@@ -100,6 +103,8 @@ class MainActivity : FlutterActivity() {
                     pickVideo(result)
                 } else if (call.method == "pickImage") {
                     pickImage(result)
+                } else if (call.method == "cutout") {
+                    cutout(call.argument<String>("path"), result)
                 } else {
                     result.notImplemented()
                 }
@@ -217,6 +222,107 @@ class MainActivity : FlutterActivity() {
                 startActivity(Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION))
             } catch (_: Throwable) {
                 // No settings screen: the Dart side falls back to app storage.
+            }
+        }
+    }
+
+    /**
+     * Potong orang dari foto (ML Kit selfie segmentation, model ikut APK).
+     * Hasilnya PNG transparan seukuran foto (maks 1024 px sisi panjang) yang
+     * dipakai poster supaya kartu lagu bisa berada DI BELAKANG karakter.
+     */
+    private fun cutout(path: String?, result: MethodChannel.Result) {
+        if (path.isNullOrEmpty()) {
+            result.error("bad-arg", "Path foto kosong", null)
+            return
+        }
+        val src = try {
+            BitmapFactory.decodeFile(path)
+        } catch (_: Throwable) {
+            null
+        }
+        if (src == null) {
+            result.error("decode", "Tidak bisa membaca foto", null)
+            return
+        }
+        worker.execute {
+            try {
+                val longSide = maxOf(src.width, src.height)
+                val scale = if (longSide > 1024) 1024f / longSide else 1f
+                val bmp = if (scale < 1f) {
+                    Bitmap.createScaledBitmap(
+                        src,
+                        (src.width * scale).toInt().coerceAtLeast(1),
+                        (src.height * scale).toInt().coerceAtLeast(1),
+                        true,
+                    )
+                } else {
+                    src
+                }
+
+                val options = com.google.mlkit.vision.segmentation.selfie
+                    .SelfieSegmenterOptions.Builder()
+                    .setDetectorMode(
+                        com.google.mlkit.vision.segmentation.selfie
+                            .SelfieSegmenterOptions.SINGLE_IMAGE_MODE,
+                    )
+                    .build()
+                val segmenter = com.google.mlkit.vision.segmentation.Segmentation
+                    .getClient(options)
+                val image = com.google.mlkit.vision.common.InputImage.fromBitmap(bmp, 0)
+
+                segmenter.process(image)
+                    .addOnSuccessListener { mask ->
+                        try {
+                            val w = bmp.width
+                            val h = bmp.height
+                            val px = IntArray(w * h)
+                            bmp.getPixels(px, 0, w, 0, 0, w, h)
+
+                            val mw = mask.width
+                            val mh = mask.height
+                            // Mask dari ML Kit berupa ByteBuffer of float (0..1 per piksel).
+                            val fb = mask.buffer.asFloatBuffer()
+                            val conf = FloatArray(mw * mh)
+                            fb.get(conf)
+
+                            for (y in 0 until h) {
+                                val my = (y.toFloat() / h * mh).toInt().coerceIn(0, mh - 1)
+                                for (x in 0 until w) {
+                                    val mx = (x.toFloat() / w * mw).toInt().coerceIn(0, mw - 1)
+                                    val c = conf[my * mw + mx]
+                                    // Tepi dibuat lembut supaya tidak bergerigi.
+                                    val a = when {
+                                        c <= 0.35f -> 0
+                                        c >= 0.65f -> 255
+                                        else -> (((c - 0.35f) / 0.30f) * 255f).toInt()
+                                    }
+                                    val i = y * w + x
+                                    px[i] = if (a == 0) 0 else (px[i] and 0x00FFFFFF) or (a shl 24)
+                                }
+                            }
+
+                            val out = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+                            out.setPixels(px, 0, w, 0, 0, w, h)
+                            val file = File(cacheDir, "cutout-${System.currentTimeMillis()}.png")
+                            FileOutputStream(file).use {
+                                out.compress(Bitmap.CompressFormat.PNG, 100, it)
+                            }
+                            out.recycle()
+                            main.post { result.success(file.absolutePath) }
+                        } catch (t: Throwable) {
+                            main.post {
+                                result.error("cutout", t.message ?: "gagal memotong", null)
+                            }
+                        }
+                    }
+                    .addOnFailureListener { e ->
+                        main.post {
+                            result.error("cutout", e.message ?: "tidak ada orang di foto", null)
+                        }
+                    }
+            } catch (t: Throwable) {
+                main.post { result.error("cutout", t.message ?: "gagal", null) }
             }
         }
     }

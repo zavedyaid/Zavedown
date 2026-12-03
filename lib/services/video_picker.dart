@@ -47,4 +47,13 @@ class VideoPicker {
       size: (result['size'] as num?)?.toInt() ?? 0,
     );
   }
+
+  /// Potong orang dari foto (PNG transparan) — null kalau tidak ada orang.
+  Future<String?> cutout(String path) async {
+    try {
+      return await _channel.invokeMethod<String>('cutout', {'path': path});
+    } catch (_) {
+      return null;
+    }
+  }
 }

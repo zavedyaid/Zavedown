@@ -68,6 +68,12 @@ kotlin {
     }
 }
 
+dependencies {
+    // Segmentasi orang di foto: dipakai poster lagu supaya kartu bisa ditaruh
+    // DI BELAKANG karakter. Model ikut di APK (jalan tanpa internet).
+    implementation("com.google.mlkit:segmentation-selfie:16.0.0-beta5")
+}
+
 flutter {
     source = "../.."
 }
