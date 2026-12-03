@@ -42,6 +42,8 @@ const MANIFEST_TTL = 60_000;
 const SUM_TTL = 5 * 60_000;
 
 const ABIS = ['arm64-v8a', 'armeabi-v7a', 'x86_64'];
+/** ABI yang dipakai kalau link tidak menyebut ABI (`/apk/zavedown.apk`). */
+const DEFAULT_ABI = process.env.DEFAULT_ABI || 'arm64-v8a';
 
 /** `zavedown-arm64-v8a.apk`, legacy `zavedown.apk`, `...from-12807.bsdiff`. */
 const FILE_NAME = /^(?:zavedown(?:-(?:arm64-v8a|armeabi-v7a|x86_64))?\.apk|zavedown-(?:arm64-v8a|armeabi-v7a|x86_64)\.from-\d{3,10}\.bsdiff)$/;
@@ -80,7 +82,7 @@ async function fetchJson(url) {
 
 function rewriteManifest(raw) {
   const out = JSON.parse(JSON.stringify(raw));
-  out.apkUrl = `${SELF}/apk/zavedown.apk`;
+  out.apkUrl = `${SELF}/apk/${DEFAULT_ABI}`;
   const abis = out.abis && typeof out.abis === 'object' ? out.abis : {};
   for (const abi of Object.keys(abis)) {
     const asset = abis[abi];
@@ -348,13 +350,15 @@ async function handle(req, res) {
   if (apk) {
     // Accepts both `/apk/arm64-v8a` (what the manifest advertises) and
     // `/apk/zavedown-arm64-v8a.apk` (what someone may paste by hand).
-    const abi = apk[1].replace(/^zavedown-/, '').replace(/\.apk$/, '');
-    const name = abi === 'apk' ? 'zavedown.apk' : `zavedown-${abi}.apk`;
-    if (!ABIS.includes(abi) && abi !== 'apk') {
+    let abi = apk[1].replace(/^zavedown-/, '').replace(/\.apk$/, '');
+    // latest.json memasang apkUrl = /apk/zavedown.apk (tanpa ABI) — layani
+    // dengan ABI bawaan, jangan 404.
+    if (abi === 'zavedown' || abi === 'apk' || abi === '') abi = DEFAULT_ABI;
+    if (!ABIS.includes(abi)) {
       res.writeHead(404, { 'Content-Type': 'text/plain' }).end('abi tidak dikenal');
       return;
     }
-    await sendFile(req, res, name);
+    await sendFile(req, res, `zavedown-${abi}.apk`);
     return;
   }
 
