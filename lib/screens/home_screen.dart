@@ -11,10 +11,14 @@ import '../services/engine.dart';
 import '../services/history_store.dart';
 import '../services/platform.dart';
 import '../services/providers/provider.dart';
+import '../services/storage.dart';
 import '../services/updater.dart';
 import '../widgets/howto.dart';
+import '../widgets/permissions.dart';
 import 'about_screen.dart';
 import 'gallery_screen.dart';
+import 'hd_screen.dart';
+import 'poster_screen.dart';
 import 'queue_screen.dart';
 import 'result_screen.dart';
 import 'search_screen.dart';
@@ -53,6 +57,9 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   /// A link sitting in the clipboard that the user hasn't pasted yet.
   String? _clipUrl;
 
+  /// Hasil cek izin simpan terakhir (dipakai waktu app resume dari Settings).
+  bool _storageGranted = false;
+
   /// (icon, label, live) — `live` means the engine handles it (via the API).
   /// (icon, label, live) — `live` means a provider in the engine chain can
   /// actually resolve it. A platform only claims support when it truly does:
@@ -80,6 +87,10 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     WidgetsBinding.instance.addObserver(this);
     WidgetsBinding.instance.addPostFrameCallback((_) async {
       if (!mounted) return;
+      // Izin simpan diminta DI AWAL (bukan pas mau unduh): Android 11+ membuka
+      // layar "akses semua file", Android 6–10 memunculkan dialog biasa.
+      _storageGranted = await askStoragePermissionOnStart(context, widget.config);
+      if (!mounted) return;
       // The update check runs FIRST and unconditionally — it is what gates the
       // download buttons, so a first launch must not skip it. (The old code
       // returned early after the dev notice, which is exactly how "the update
@@ -104,8 +115,19 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state != AppLifecycleState.resumed) return;
+    _checkStorageOnResume();
     _checkClipboard();
     _checkUpdateOnResume();
+  }
+
+  /// User habis balik dari layar izin Android 11+ — kalau sudah diizinkan,
+  /// kasih tahu sekali.
+  Future<void> _checkStorageOnResume() async {
+    if (_storageGranted) return;
+    final st = await PublicStorage.status();
+    if (!mounted || !st.granted) return;
+    _storageGranted = true;
+    zavToast(context, 'Izin file aktif — hasil masuk Download/ZaveDown');
   }
 
   /// A release published while the app sat in the background has to pop up the
@@ -178,6 +200,14 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
 
   void _openStatusHd() {
     Navigator.of(context).push(zavRoute(const StatusHdScreen()));
+  }
+
+  void _openPoster() {
+    Navigator.of(context).push(zavRoute(const PosterScreen()));
+  }
+
+  void _openHd() {
+    Navigator.of(context).push(zavRoute(const HdScreen()));
   }
 
   void _openAbout() {
@@ -346,6 +376,28 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                         _platformMarquee(),
                         const SizedBox(height: 18),
                         _statusHdCard(dark),
+                        const SizedBox(height: 10),
+                        _toolCard(
+                          dark,
+                          badge: 'PL',
+                          title: 'POSTER LAGU',
+                          subtitle:
+                              '4 kartu pemutar musik 3D di sekeliling fotomu. '
+                              'Ukuran poster ikut rasio fotonya (9:16, 1:1, 4:5, …).',
+                          onTap: _openPoster,
+                          color: const Color(0xFF8E5CF7),
+                        ),
+                        const SizedBox(height: 10),
+                        _toolCard(
+                          dark,
+                          badge: 'HD',
+                          title: 'HD FOTO & VIDEO 2×',
+                          subtitle:
+                              'Foto di-upscale 2× di HP. Video 2× di server '
+                              'render (lanczos + unsharp), hasilnya bisa di-share.',
+                          onTap: _openHd,
+                          color: const Color(0xFF2E9E6B),
+                        ),
                         if (_history.isNotEmpty) ...[
                           const SizedBox(height: 24),
                           _historySection(dark),
@@ -366,6 +418,62 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
             ),
           ),
           if (_busy) LoadingOverlay(label: _status.isEmpty ? 'Memproses' : _status),
+        ],
+      ),
+    );
+  }
+
+  /// Kartu pintu masuk fitur tambahan (poster, HD foto/video).
+  Widget _toolCard(
+    bool dark, {
+    required String badge,
+    required String title,
+    required String subtitle,
+    required VoidCallback onTap,
+    Color? color,
+  }) {
+    final line = dark ? ZavColors.darkInk : ZavColors.ink;
+    final sub = dark ? const Color(0xFFB4B4B8) : ZavColors.mutedFg;
+    return NeoCard(
+      padding: const EdgeInsets.all(12),
+      offset: ZavTheme.shadowBtn,
+      onTap: onTap,
+      child: Row(
+        children: [
+          Container(
+            width: 44,
+            height: 44,
+            alignment: Alignment.center,
+            color: color ?? ZavColors.accent,
+            child: Text(badge,
+                style: const TextStyle(
+                    fontFamily: 'Anton',
+                    fontSize: 15,
+                    color: Colors.white)),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(title,
+                    style: TextStyle(
+                        fontFamily: 'Anton',
+                        fontSize: 15,
+                        letterSpacing: 0.4,
+                        color: line)),
+                const SizedBox(height: 2),
+                Text(subtitle,
+                    style: TextStyle(
+                        fontFamily: 'DMMono',
+                        fontSize: 9.5,
+                        height: 1.5,
+                        color: sub)),
+              ],
+            ),
+          ),
+          const SizedBox(width: 8),
+          Icon(Icons.chevron_right, size: 20, color: line),
         ],
       ),
     );

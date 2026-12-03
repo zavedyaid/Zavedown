@@ -37,6 +37,15 @@ const PREFIX = '/statushd';
 const QUALITIES = {
   '1080p60': { height: 1080, fps: 60, label: '1080p 60fps' },
   '720p60': { height: 720, fps: 60, label: '720p 60fps' },
+  // HD enhancer (menu "HD" di app): upscale 2x, frame rate & rasio tetap.
+  hd2x: {
+    label: 'HD 2×',
+    maxSide: 2560,
+    filter:
+      "scale=w='if(gte(iw,ih),min(iw*2,2560),-2)':h='if(gte(iw,ih),-2,min(ih*2,2560))':flags=lanczos," +
+      'hqdn3d=1:0.8:6:6,unsharp=5:5:0.8:5:5:0.4,' +
+      'eq=contrast=1.06:saturation=1.10:brightness=0.02',
+  },
 };
 
 /** Nomor WhatsApp bot yang mengirim hasil render balik ke chat. */
@@ -188,9 +197,10 @@ function render(code, dir, quality, meta) {
 
   return new Promise((resolve) => {
     const filter =
-      `scale=-2:${spec.height}:flags=lanczos,` +
-      'hqdn3d=1:0.8:6:6,unsharp=5:5:0.8:5:5:0.4,' +
-      `fps=${spec.fps}`;
+      spec.filter ||
+      (`scale=-2:${spec.height}:flags=lanczos,` +
+        'hqdn3d=1:0.8:6:6,unsharp=5:5:0.8:5:5:0.4,' +
+        `fps=${spec.fps}`);
 
     const args = [
       '-y', '-hide_banner', '-nostdin', '-loglevel', 'error',
@@ -444,7 +454,7 @@ async function startRender(req, res, url) {
   const code = String(payload.code || url.searchParams.get('code') || '').trim().toUpperCase();
   if (!CODE_RE.test(code)) return json(res, 400, { error: 'Kode tidak valid' });
   const quality = String(payload.quality || '').trim();
-  if (!QUALITIES[quality]) return json(res, 400, { error: 'Pilih 1080p 60fps atau 720p 60fps' });
+  if (!QUALITIES[quality]) return json(res, 400, { error: 'Kualitas tidak dikenal' });
 
   const found = sessionOf(code);
   if (!found) return json(res, 404, { error: 'Kode tidak ditemukan' });

@@ -16,6 +16,7 @@ class AppConfig {
   static const _kDevNoticeSeen = 'dev_notice_seen';
   static const _kTeraboxCookie = 'terabox_cookie';
   static const _kSlidesVideo = 'slides_to_video';
+  static const _kStoragePrompt = 'storage_prompt_done';
 
   static Future<AppConfig> load() async {
     final prefs = await SharedPreferences.getInstance();
@@ -66,4 +67,10 @@ class AppConfig {
 
   Future<void> setSlideSeconds(int value) =>
       _prefs.setInt(_kSlidesVideo, value.clamp(1, 10));
+
+  /// User sudah pernah ditanya izin simpan waktu app dibuka. Setelah menekan
+  /// "Nanti" jangan ditanya tiap buka — tombol di Pengaturan tetap ada.
+  bool get storagePromptDone => _prefs.getBool(_kStoragePrompt) ?? false;
+
+  Future<void> markStoragePromptDone() => _prefs.setBool(_kStoragePrompt, true);
 }

@@ -28,6 +28,7 @@ class MainActivity : FlutterActivity() {
     private val worker = Executors.newSingleThreadExecutor()
     private val main = Handler(Looper.getMainLooper())
     private var pendingPick: MethodChannel.Result? = null
+    private var pendingFallback: String? = null
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
@@ -97,6 +98,8 @@ class MainActivity : FlutterActivity() {
             .setMethodCallHandler { call, result ->
                 if (call.method == "pickVideo") {
                     pickVideo(result)
+                } else if (call.method == "pickImage") {
+                    pickImage(result)
                 } else {
                     result.notImplemented()
                 }
@@ -107,6 +110,11 @@ class MainActivity : FlutterActivity() {
             .setMethodCallHandler { call, result ->
                 when (call.method) {
                     "downloadsDir" -> downloadsDir(call.argument<Boolean>("prompt") ?: false, result)
+                    "storageStatus" -> result.success(storageStatus())
+                    "requestPermissions" -> {
+                        requestStoragePermission()
+                        result.success(storageStatus())
+                    }
                     "openAllFilesSettings" -> {
                         openAllFilesSettings()
                         result.success(true)
@@ -114,6 +122,41 @@ class MainActivity : FlutterActivity() {
                     else -> result.notImplemented()
                 }
             }
+    }
+
+    /**
+     * Izin simpan: Android 11+ pakai "akses semua file" (MANAGE_EXTERNAL_STORAGE),
+     * Android 6–10 pakai WRITE_EXTERNAL_STORAGE. Dipanggil saat app baru dibuka
+     * (bukan pas mau simpan) supaya user tidak kaget di tengah unduhan.
+     */
+    private fun storageStatus(): Map<String, Any> {
+        val granted = when {
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.R -> Environment.isExternalStorageManager()
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.M ->
+                checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE) ==
+                    PackageManager.PERMISSION_GRANTED
+            else -> true
+        }
+        return mapOf(
+            "granted" to granted,
+            // Android 11+ tidak punya dialog runtime: satu-satunya jalan lewat Settings.
+            "viaSettings" to (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R),
+            "sdk" to Build.VERSION.SDK_INT,
+        )
+    }
+
+    private fun requestStoragePermission() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            if (!Environment.isExternalStorageManager()) openAllFilesSettings()
+        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M &&
+            checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE) !=
+            PackageManager.PERMISSION_GRANTED
+        ) {
+            requestPermissions(
+                arrayOf(Manifest.permission.WRITE_EXTERNAL_STORAGE),
+                REQ_STORAGE,
+            )
+        }
     }
 
     /**
@@ -187,19 +230,29 @@ class MainActivity : FlutterActivity() {
 
     /**
      * Opens the system picker (no permission needed) and copies the chosen
-     * video into the cache dir so Dart can stream it as a real file.
+     * file into the cache dir so Dart can stream it as a real file.
      */
-    private fun pickVideo(result: MethodChannel.Result) {
+    private fun pickVideo(result: MethodChannel.Result) = pickMedia("video/*", "video.mp4", "Pilih video", result)
+
+    private fun pickImage(result: MethodChannel.Result) = pickMedia("image/*", "image.jpg", "Pilih foto", result)
+
+    private fun pickMedia(
+        mime: String,
+        fallbackName: String,
+        title: String,
+        result: MethodChannel.Result,
+    ) {
         if (pendingPick != null) {
-            result.error("busy", "Masih memilih video", null)
+            result.error("busy", "Masih memilih file", null)
             return
         }
         pendingPick = result
+        pendingFallback = fallbackName
         val intent = Intent(Intent.ACTION_GET_CONTENT).apply {
-            type = "video/*"
+            type = mime
             addCategory(Intent.CATEGORY_OPENABLE)
         }
-        startActivityForResult(Intent.createChooser(intent, "Pilih video"), REQ_PICK)
+        startActivityForResult(Intent.createChooser(intent, title), REQ_PICK)
     }
 
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
@@ -207,13 +260,15 @@ class MainActivity : FlutterActivity() {
         if (requestCode != REQ_PICK) return
         val result = pendingPick ?: return
         pendingPick = null
+        val fallback = pendingFallback ?: "file"
+        pendingFallback = null
         val uri = data?.data
         if (resultCode != Activity.RESULT_OK || uri == null) {
             result.success(null)
             return
         }
         try {
-            val name = displayName(uri) ?: "video.mp4"
+            val name = displayName(uri) ?: fallback
             val target = File(cacheDir, "picked-${System.currentTimeMillis()}-$name")
             val input = contentResolver.openInputStream(uri)
                 ?: throw IllegalStateException("Tidak bisa membaca file")
