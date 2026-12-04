@@ -111,7 +111,7 @@ class FileDownloader {
     bool Function()? shouldCancel,
   }) async {
     final dir = await _targetDir();
-    final file = File('${dir.path}/${_fileName(result, option)}');
+    final file = FileDownloader.uniqueFile(dir, _fileName(result, option));
     if (option.needsMux) {
       return _downloadAndMux(
         option,
@@ -282,6 +282,26 @@ class FileDownloader {
   String _fileNameWithoutExt(File file) {
     final name = file.uri.pathSegments.isEmpty ? file.path : file.uri.pathSegments.last;
     return name.replaceAll(RegExp(r'\.[^.]+$'), '');
+  }
+
+  /// Jangan pernah menimpa file yang sudah ada di folder.
+  ///
+  /// Nama file cuma dari judul + kualitas, dan judul itu sering kembar: setiap
+  /// foto Pinterest hasil satu pencarian berjudul sama ("Pinterest · kucing
+  /// lucu"), jadi unduhan kedua menimpa yang pertama. Sekarang jadi `-2`, `-3`,
+  /// dst. — dua foto berbeda selalu jadi dua file.
+  @visibleForTesting
+  static File uniqueFile(Directory dir, String name) {
+    final dot = name.lastIndexOf('.');
+    final base = dot > 0 ? name.substring(0, dot) : name;
+    final ext = dot > 0 ? name.substring(dot) : '';
+    var file = File('${dir.path}/$name');
+    var n = 2;
+    while (file.existsSync()) {
+      file = File('${dir.path}/$base-$n$ext');
+      n++;
+    }
+    return file;
   }
 
   String _fileName(MediaResult result, DownloadOption option) {
