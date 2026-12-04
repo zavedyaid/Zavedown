@@ -119,15 +119,16 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       // never shows up on open" happens.)
       await checkAndPromptUpdate(context, widget.config);
       if (!mounted) return;
-      if (!widget.config.devNoticeSeen) {
+      if (widget.config.devNoticeDue) {
+        // Tandai SEBELUM dialog tampil: kalau app ditutup paksa saat popup
+        // terbuka, jangan muncul lagi di buka berikutnya (maks 1×/24 jam).
+        await widget.config.markDevNoticeShown();
+        if (!mounted) return;
         await showDialog<void>(
           context: context,
           barrierDismissible: false,
           builder: (_) => const _DevNotice(),
         );
-        // Only mark it seen once the user actually dismissed it, so a dialog
-        // that fails to show is retried next launch instead of vanishing.
-        await widget.config.markDevNoticeSeen();
       }
       if (!mounted) return;
       _checkClipboard();

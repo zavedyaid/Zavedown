@@ -14,6 +14,7 @@ class AppConfig {
   static const _kHistory = 'history';
   static const _kLastUpdateCheck = 'last_update_check';
   static const _kDevNoticeSeen = 'dev_notice_seen';
+  static const _kDevNoticeAt = 'dev_notice_at';
   static const _kTeraboxCookie = 'terabox_cookie';
   static const _kSlidesVideo = 'slides_to_video';
   static const _kStoragePrompt = 'storage_prompt_done';
@@ -68,6 +69,21 @@ class AppConfig {
   bool get devNoticeSeen => _prefs.getBool(_kDevNoticeSeen) ?? false;
 
   Future<void> markDevNoticeSeen() => _prefs.setBool(_kDevNoticeSeen, true);
+
+  /// Popup pengembangan maksimal sekali per 24 jam, bukan tiap app dibuka.
+  /// Instalasi lama yang cuma punya flag `dev_notice_seen` tidak perlu lihat
+  /// lagi; instalasi baru (dua-duanya kosong) langsung lihat sekali.
+  bool get devNoticeDue {
+    final last = _prefs.getInt(_kDevNoticeAt) ?? 0;
+    if (last == 0) return !devNoticeSeen;
+    final age = DateTime.now().millisecondsSinceEpoch - last;
+    return age >= const Duration(hours: 24).inMilliseconds;
+  }
+
+  Future<void> markDevNoticeShown() async {
+    await _prefs.setInt(_kDevNoticeAt, DateTime.now().millisecondsSinceEpoch);
+    await _prefs.setBool(_kDevNoticeSeen, true);
+  }
 
   /// Optional TeraBox account cookie (`ndus=…`). TeraBox refuses anonymous
   /// downloads, so this is what turns its support from metadata into a file.
