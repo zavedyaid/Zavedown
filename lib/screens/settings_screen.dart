@@ -1,20 +1,29 @@
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 
+import '../core/anim.dart';
 import '../core/theme.dart';
 import '../core/ui.dart';
+import '../models/media.dart';
 import '../services/config.dart';
+import '../services/history_store.dart';
 import '../services/storage.dart';
 import '../services/updater.dart';
+import 'send_to_pc_screen.dart';
+import 'system_check_screen.dart';
 import 'update_screen.dart';
 
 class SettingsScreen extends StatefulWidget {
   const SettingsScreen({
     super.key,
     required this.config,
+    required this.history,
     required this.themeMode,
     required this.onThemeMode,
   });
   final AppConfig config;
+  final HistoryStore history;
   final ThemeMode themeMode;
   final ValueChanged<ThemeMode> onThemeMode;
 
@@ -153,6 +162,98 @@ class _SettingsScreenState extends State<SettingsScreen> {
                                 }
                               }
                             },
+                          ),
+                          const Divider(height: 24),
+                          ListenableBuilder(
+                            listenable: widget.history,
+                            builder: (context, _) {
+                              final records = widget.history.records;
+                              final (files, bytes) = widget.history.totals;
+                              final exists = records
+                                  .where((r) => File(r.path).existsSync())
+                                  .length;
+                              return Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    'Pemakaian: $files file · ${formatBytes(bytes)}'
+                                    '${exists < files ? ' · $exists masih ada di HP' : ''}',
+                                    style: TextStyle(
+                                        fontFamily: 'DMMono',
+                                        fontSize: 10.5,
+                                        height: 1.5,
+                                        color: dark
+                                            ? const Color(0xFFB4B4B8)
+                                            : ZavColors.mutedFg),
+                                  ),
+                                  const SizedBox(height: 8),
+                                  NeoButton(
+                                    label: 'Hapus semua file galeri',
+                                    icon: Icons.delete_sweep_outlined,
+                                    small: true,
+                                    expand: true,
+                                    onTap: records.isEmpty
+                                        ? null
+                                        : () async {
+                                            final ok = await _confirmDeleteAll();
+                                            if (ok != true) return;
+                                            for (final r in records) {
+                                              try {
+                                                final f = File(r.path);
+                                                if (await f.exists()) {
+                                                  await f.delete();
+                                                }
+                                              } catch (_) {}
+                                            }
+                                            await widget.history.clear();
+                                            if (context.mounted) {
+                                              zavToast(context,
+                                                  'Semua file galeri dihapus');
+                                            }
+                                          },
+                                  ),
+                                ],
+                              );
+                            },
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: 24),
+                    _sectionTitle('ALAT', dark),
+                    NeoCard(
+                      padding: const EdgeInsets.all(6),
+                      child: Column(
+                        children: [
+                          ListTile(
+                            leading: const Icon(Icons.health_and_safety_outlined,
+                                color: ZavColors.accent),
+                            title: const Text('Cek sistem',
+                                style: TextStyle(fontSize: 13.5)),
+                            subtitle: const Text(
+                                'Tes mirror, pencarian, Invidious, resolver, izin',
+                                style: TextStyle(
+                                    fontFamily: 'DMMono', fontSize: 9.5)),
+                            trailing: const Icon(Icons.chevron_right),
+                            onTap: () => Navigator.of(context).push(
+                              zavRoute(const SystemCheckScreen()),
+                            ),
+                          ),
+                          const Divider(height: 1),
+                          ListTile(
+                            leading: const Icon(Icons.computer,
+                                color: ZavColors.accent),
+                            title: const Text('Kirim ke PC',
+                                style: TextStyle(fontSize: 13.5)),
+                            subtitle: const Text(
+                                'Server Wi-Fi kecil + alamat untuk browser PC',
+                                style: TextStyle(
+                                    fontFamily: 'DMMono', fontSize: 9.5)),
+                            trailing: const Icon(Icons.chevron_right),
+                            onTap: () => Navigator.of(context).push(
+                              zavRoute(
+                                  SendToPcScreen(history: widget.history)),
+                            ),
                           ),
                         ],
                       ),
@@ -347,6 +448,35 @@ class _SettingsScreenState extends State<SettingsScreen> {
       ),
     );
   }
+
+  Future<bool?> _confirmDeleteAll() => showDialog<bool>(
+        context: context,
+        builder: (_) => AlertDialog(
+          backgroundColor: Theme.of(context).brightness == Brightness.dark
+              ? ZavColors.darkCard
+              : ZavColors.card,
+          shape: const RoundedRectangleBorder(
+            borderRadius: BorderRadius.zero,
+            side: BorderSide(color: ZavColors.ink, width: 2),
+          ),
+          title: const Text('Hapus semua file?',
+              style: TextStyle(fontFamily: 'Anton', letterSpacing: 0.5)),
+          content: const Text(
+              'Semua file di galeri ikut dihapus dari penyimpanan.',
+              style: TextStyle(fontFamily: 'DMMono', fontSize: 12, height: 1.5)),
+          actions: [
+            NeoButton(
+                label: 'Batal',
+                small: true,
+                onTap: () => Navigator.of(context).pop(false)),
+            NeoButton(
+                label: 'Hapus',
+                filled: true,
+                small: true,
+                onTap: () => Navigator.of(context).pop(true)),
+          ],
+        ),
+      );
 
   Widget _modeChip(ThemeMode mode, String label) {
     final selected = widget.themeMode == mode;
