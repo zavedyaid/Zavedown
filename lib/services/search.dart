@@ -412,24 +412,23 @@ class MediaSearch {
   /// mirror is down.
   Future<List<SearchHit>> _pinterest(String q, SearchKind kind) async {
     final kindName = kind == SearchKind.video ? 'video' : 'photo';
-    Object? mirrorError;
     try {
-      final hits = await _pinterestViaMirror(q, kindName);
-      if (hits.isNotEmpty) return hits;
-    } catch (e) {
-      mirrorError = e;
+      // Mirror yang sudah membaca halaman dengan benar adalah jawaban final —
+      // termasuk daftar kosong (query tanpa pin jenis ini). Unduh ulang 1,4 MB
+      // dari HP cuma kalau mirror sendiri gagal.
+      return await _pinterestViaMirror(q, kindName);
+    } catch (_) {
+      // Mirror down: scrape langsung, seperti sebelumnya.
     }
-    try {
-      final html = await _getText(
-        'https://www.pinterest.com/search/pins/'
-        '?q=${Uri.encodeQueryComponent(q)}&rs=typed',
-      );
-      final hits = parsePinterest(html, kind, query: q);
-      if (hits.isNotEmpty) return hits;
+    final html = await _getText(
+      'https://www.pinterest.com/search/pins/'
+      '?q=${Uri.encodeQueryComponent(q)}&rs=typed',
+    );
+    final hits = parsePinterest(html, kind, query: q);
+    if (hits.isEmpty) {
       throw HttpError('pinterest: halaman tanpa hasil (kemungkinan diblokir)');
-    } catch (e) {
-      throw mirrorError ?? e;
     }
+    return hits;
   }
 
   /// Mirror kecil di server sendiri: `{hits: [{title, page, image, thumb, video}]}`.

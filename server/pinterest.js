@@ -136,9 +136,11 @@ async function search(query, kind) {
   if (hit && Date.now() - hit.at < TTL_MS) return { hits: hit.hits, cached: true };
 
   const errors = [];
+  let pageLoaded = false;
   for (const host of HOSTS) {
     try {
       const html = await fetchPage(host, query);
+      pageLoaded = true;
       const hits = parsePinterest(html, kind, query);
       if (hits.length > 0) {
         // Cache seadanya: cukup buang entri tertua saat penuh.
@@ -146,11 +148,13 @@ async function search(query, kind) {
         cache.set(key, { at: Date.now(), hits });
         return { hits, cached: false };
       }
-      errors.push(`${host}: 0 pin`);
+      // Halaman terbaca tapi tidak ada pin jenis ini (mis. query video tanpa
+      // klip): itu hasil kosong yang sah, bukan kegagalan.
     } catch (err) {
       errors.push(`${host}: ${err.message}`);
     }
   }
+  if (pageLoaded) return { hits: [], cached: false };
   throw new Error(errors.join('; '));
 }
 
