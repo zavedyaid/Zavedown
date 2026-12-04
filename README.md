@@ -75,24 +75,41 @@ Digenerate oleh `tool/gen_icon.py`.
   Shares), dan **komentar teratas** beserta foto profil & jumlah like
   (Instagram ikut, dari embed + endpoint komentar publik).
 - **Pilih format & kualitas** — Video HD tanpa watermark, Video Standard
-  (watermarked), atau Audio MP3. Pilih salah satu, tekan Download.
+  (watermarked), atau Audio MP3. Pilih salah satu, tekan Download. Kualitas
+  awal mengikuti setelan **Kualitas default** (Otomatis / Terbaik / HD / SD /
+  Audio), semua URL unduhan bisa **disalin sekaligus**, dan tiap opsi punya
+  pintasan **Buka di browser**.
 - **Download priority** — Low / Medium / High.
 - **Schedule download** — jadwalkan unduhan pada jam tertentu.
 - **Antrian unduhan** — semua unduhan (satu link, pilih kualitas, atau batch)
   masuk ke satu antrian; progres, jeda/lanjut, batal, ulangi, buka/bagikan
-  dari layar Unduhan. Antrian yang belum mulai dan jadwal tersimpan, jadi
-  tidak hilang saat app ditutup. Unduhan yang terputus melanjutkan dari byte
+  dari layar Unduhan. Ringkasan menunjukkan jumlah antri/selesai/gagal dan
+  perkiraan ukuran, task yang masih antri bisa **digeser urutannya**, dan
+  tombol **Ulangi gagal** / **Hapus gagal** membersihkan banyak task sekaligus.
+  Antrian yang belum mulai, jadwal, dan status jeda tersimpan, jadi tidak
+  hilang saat app ditutup. Unduhan yang terputus melanjutkan dari byte
   terakhir (`.part` + `Range`), bukan mengulang dari nol.
 - **Batch / multi-link** — tempel banyak link sekaligus (satu per baris),
   ZaveDown selesaikan semuanya lalu masukkan ke antrian otomatis (kualitas
   terbaik non-watermark). Link dobel dan link yang sudah pernah diunduh
-  dilewati.
-- **Galeri riwayat** — semua file yang tersimpan tampil sebagai grid thumbnail;
-  cari (judul / author / platform), filter Video / Foto / Audio / Favorit,
-  urutkan terbaru / terbesar / nama, bintang favorit, pilih banyak file untuk
-  dibagikan atau dihapus, buka folder, dan lompat ke postingan aslinya.
+  dilewati. Tombol **Tempel semua** mengambil setiap link dari clipboard dan
+  langsung mengantrinya, kolom input menampilkan **platform yang terdeteksi**
+  secara langsung, dan chip tautan terakhir bisa diulang sekali ketuk.
+- **Galeri riwayat** — semua file yang tersimpan tampil sebagai grid thumbnail
+  yang **dikelompokkan per tanggal** (Hari ini / Kemarin / tanggal); cari
+  (judul / author / platform), filter Video / Foto / Audio / Favorit dan
+  **platform**, urutkan terbaru / terlama / terbesar / nama, bintang favorit,
+  **pilih semua** hasil filter, **ganti nama file**, **salin path**, pilih
+  banyak file untuk dibagikan atau dihapus, buka folder, dan lompat ke
+  postingan aslinya. Header menampilkan ringkasan jumlah & ukuran per jenis.
 - **Kirim ke PC** — HP menyalakan server HTTP kecil di Wi-Fi yang sama; buka
   alamatnya di browser PC lalu klik file untuk mengunduh, tanpa kabel/cloud.
+- **Perkakas** — ekstrak semua link dari teks panjang lalu antri sekaligus,
+  bersihkan tautan dari parameter pelacak (`utm_*`, `fbclid`, `igshid`, `si`),
+  estimasi ukuran dari durasi + bitrate, preview nama file yang aman, dan
+  ringkasan galeri per platform. Semua jalan di HP.
+- **Pengaturan unduhan** — deteksi link clipboard bisa dimatikan, kualitas
+  awal dipilih, dan unduhan paralel 1–3 (default 1).
 - **Cek sistem** — satu layar mengetes mirror, manifes update, pencarian
   Pinterest, Invidious, resolver scrape, izin penyimpanan dan DNS; laporannya
   bisa disalin untuk laporan bug.

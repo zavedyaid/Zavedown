@@ -125,6 +125,96 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       ),
                     ),
                     const SizedBox(height: 24),
+                    _sectionTitle('UNDUHAN', dark),
+                    NeoCard(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Row(
+                            children: [
+                              const Expanded(
+                                child: Text('Deteksi link di clipboard',
+                                    style: TextStyle(
+                                        fontFamily: 'DMMono',
+                                        fontSize: 11,
+                                        fontWeight: FontWeight.w500)),
+                              ),
+                              Switch(
+                                value: widget.config.autoClipboard,
+                                activeTrackColor: ZavColors.accent,
+                                onChanged: (v) async {
+                                  await widget.config.setAutoClipboard(v);
+                                  if (mounted) setState(() {});
+                                },
+                              ),
+                            ],
+                          ),
+                          const Text(
+                            'Kalau mati, app tidak membaca clipboard saat dibuka.',
+                            style: TextStyle(fontFamily: 'DMMono', fontSize: 9.5, height: 1.5),
+                          ),
+                          const Divider(height: 22),
+                          const Text('Kualitas default di layar hasil',
+                              style: TextStyle(
+                                  fontFamily: 'DMMono',
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.w500)),
+                          const SizedBox(height: 8),
+                          Wrap(
+                            spacing: 6,
+                            runSpacing: 6,
+                            children: [
+                              for (final (value, label) in const [
+                                ('auto', 'Otomatis'),
+                                ('best', 'Terbaik'),
+                                ('hd', 'HD'),
+                                ('sd', 'SD'),
+                                ('audio', 'Audio'),
+                              ])
+                                _optionChip(
+                                  label,
+                                  widget.config.defaultQuality == value,
+                                  () async {
+                                    await widget.config.setDefaultQuality(value);
+                                    if (mounted) setState(() {});
+                                  },
+                                ),
+                            ],
+                          ),
+                          const Divider(height: 22),
+                          const Text('Unduhan sekaligus',
+                              style: TextStyle(
+                                  fontFamily: 'DMMono',
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.w500)),
+                          const SizedBox(height: 8),
+                          Row(
+                            children: [
+                              for (final n in const [1, 2, 3]) ...[
+                                Expanded(
+                                  child: _optionChip(
+                                    '$n',
+                                    widget.config.maxParallel == n,
+                                    () async {
+                                      await widget.config.setMaxParallel(n);
+                                      if (mounted) setState(() {});
+                                    },
+                                  ),
+                                ),
+                                if (n != 3) const SizedBox(width: 8),
+                              ],
+                            ],
+                          ),
+                          const SizedBox(height: 6),
+                          const Text(
+                            'Lebih dari 1 membuat antrian jalan bersamaan; '
+                            'default 1 supaya kuota tidak habis sekaligus.',
+                            style: TextStyle(fontFamily: 'DMMono', fontSize: 9.5, height: 1.5),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: 24),
                     _sectionTitle('PENYIMPANAN', dark),
                     NeoCard(
                       child: Column(
@@ -477,6 +567,29 @@ class _SettingsScreenState extends State<SettingsScreen> {
           ],
         ),
       );
+
+  Widget _optionChip(String label, bool selected, VoidCallback onTap) {
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    final line = dark ? ZavColors.darkInk : ZavColors.ink;
+    return GestureDetector(
+      onTap: onTap,
+      behavior: HitTestBehavior.opaque,
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+        decoration: BoxDecoration(
+          color: selected ? ZavColors.accent : Colors.transparent,
+          border: Border.all(color: line, width: 1.5),
+        ),
+        child: Text(label.toUpperCase(),
+            textAlign: TextAlign.center,
+            style: TextStyle(
+                fontFamily: 'DMMono',
+                fontSize: 10,
+                fontWeight: FontWeight.w500,
+                color: selected ? Colors.white : line)),
+      ),
+    );
+  }
 
   Widget _modeChip(ThemeMode mode, String label) {
     final selected = widget.themeMode == mode;

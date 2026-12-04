@@ -38,6 +38,19 @@ class FakeDownloader extends FileDownloader {
   }
 }
 
+class FailingDownloader extends FileDownloader {
+  @override
+  Future<File> download(
+    DownloadOption option,
+    MediaResult result, {
+    void Function(DownloadProgress)? onProgress,
+    void Function(String)? onStage,
+    bool Function()? shouldCancel,
+  }) async {
+    throw Exception('offline');
+  }
+}
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
@@ -157,5 +170,83 @@ void main() {
     expect(manager.tasks.map((t) => t.status).every((s) => s == TaskStatus.done), isTrue);
     expect(manager.tasks.map((t) => t.title).toList(), ['three', 'two', 'one']); // newest first
     expect(history.records.length, 3);
+  });
+
+  test('DownloadManager: jeda bertahan setelah restart', () async {
+    SharedPreferences.setMockInitialValues({});
+    final prefs = await SharedPreferences.getInstance();
+    final history = HistoryStore(prefs);
+    final manager = DownloadManager(
+      history: history,
+      downloader: FakeDownloader(),
+      prefs: prefs,
+    );
+    manager.pauseAll();
+    expect(prefs.getBool('queue_paused'), isTrue);
+
+    final restored = DownloadManager(
+      history: history,
+      downloader: FakeDownloader(),
+      prefs: prefs,
+    );
+    await restored.restore();
+    expect(restored.isPaused, isTrue);
+  });
+
+  test('DownloadManager: geser urutan task yang masih antri', () async {
+    SharedPreferences.setMockInitialValues({});
+    final prefs = await SharedPreferences.getInstance();
+    final history = HistoryStore(prefs);
+    final manager = DownloadManager(
+      history: history,
+      downloader: FakeDownloader(),
+      prefs: prefs,
+    );
+    manager.pauseAll();
+    manager.enqueue(_result('one'), bestOption(_result('one')));
+    manager.enqueue(_result('two'), bestOption(_result('two')));
+    manager.enqueue(_result('three'), bestOption(_result('three')));
+
+    List<String> order() =>
+        manager.tasks.reversed.map((t) => t.title).toList();
+    expect(order(), ['one', 'two', 'three']);
+
+    final three = manager.tasks.first.id;
+    expect(manager.shiftQueued(three, earlier: true), isTrue);
+    expect(order(), ['one', 'three', 'two']);
+    expect(manager.shiftQueued(three, earlier: true), isTrue);
+    expect(order(), ['three', 'one', 'two']);
+    // Sudah paling awal: tidak bisa naik lagi.
+    expect(manager.shiftQueued(three, earlier: true), isFalse);
+  });
+
+  test('DownloadManager: ulangi semua gagal lalu bersihkan yang gagal',
+      () async {
+    SharedPreferences.setMockInitialValues({});
+    final prefs = await SharedPreferences.getInstance();
+    final history = HistoryStore(prefs);
+    final manager = DownloadManager(
+      history: history,
+      downloader: FailingDownloader(),
+      prefs: prefs,
+    );
+
+    manager.enqueue(_result('a'), bestOption(_result('a')));
+    manager.enqueue(_result('b'), bestOption(_result('b')));
+    for (var i = 0; i < 50 && manager.activeCount > 0; i++) {
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+    }
+    expect(manager.activeCount, 0);
+    expect(manager.failedCount, 2);
+
+    manager.retryAllFailed();
+    for (var i = 0; i < 50 && manager.activeCount > 0; i++) {
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+    }
+    expect(manager.failedCount, 2);
+    expect(manager.doneCount, 0);
+
+    manager.clearFailed();
+    expect(manager.tasks, isEmpty);
   });
 }

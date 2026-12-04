@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:open_filex/open_filex.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -15,7 +16,7 @@ import '../services/http_client.dart';
 enum _GalleryFilter { all, video, photo, audio, favorite }
 
 /// Urutan tampil.
-enum _GallerySort { newest, largest, name }
+enum _GallerySort { newest, oldest, largest, name }
 
 /// The download gallery — every saved file, newest first, as a grid of
 /// thumbnails. Tap a tile for open / share / delete / jump-to-source;
@@ -34,6 +35,9 @@ class _GalleryScreenState extends State<GalleryScreen> {
   _GallerySort _sort = _GallerySort.newest;
   final Set<String> _selected = {};
   bool _selecting = false;
+
+  /// Filter platform dari chip dinamis (null = semua platform).
+  String? _platform;
 
   HistoryStore get history => widget.history;
 
@@ -58,6 +62,7 @@ class _GalleryScreenState extends State<GalleryScreen> {
         case _GalleryFilter.all:
           break;
       }
+      if (_platform != null && r.platform != _platform) return false;
       return q.isEmpty || r.haystack.contains(q);
     }).toList();
     // Satu comparator: favorit dulu (kecuali urut nama), lalu kunci utama,
@@ -65,6 +70,7 @@ class _GalleryScreenState extends State<GalleryScreen> {
     // List.sort tidak stabil, jadi urutan baris kedua bisa merusak yang pertama.
     int primary(HistoryRecord a, HistoryRecord b) => switch (_sort) {
           _GallerySort.newest => b.savedAt.compareTo(a.savedAt),
+          _GallerySort.oldest => a.savedAt.compareTo(b.savedAt),
           _GallerySort.largest => b.bytes.compareTo(a.bytes),
           _GallerySort.name => a.title
               .toLowerCase()
@@ -151,6 +157,9 @@ class _GalleryScreenState extends State<GalleryScreen> {
                     if (all.isEmpty) return _empty(dark);
                     final records = _visible(all);
                     final (files, bytes) = history.totals;
+                    final videos = all.where((r) => r.isVideo).length;
+                    final photos = all.where((r) => r.isImage).length;
+                    final audios = all.where((r) => r.isAudio).length;
                     return ListView(
                       padding: const EdgeInsets.fromLTRB(16, 16, 16, 40),
                       children: [
@@ -163,21 +172,37 @@ class _GalleryScreenState extends State<GalleryScreen> {
                                     letterSpacing: 0.5,
                                     color: dark ? ZavColors.darkInk : ZavColors.ink)),
                             const Spacer(),
-                            Text(formatBytes(bytes),
-                                style: TextStyle(
-                                    fontFamily: 'DMMono',
-                                    fontSize: 10,
-                                    color: dark
-                                        ? const Color(0xFFB4B4B8)
-                                        : ZavColors.mutedFg)),
+                            Column(
+                              crossAxisAlignment: CrossAxisAlignment.end,
+                              children: [
+                                Text('$videos VIDEO · $photos FOTO · $audios AUDIO',
+                                    style: TextStyle(
+                                        fontFamily: 'DMMono',
+                                        fontSize: 8.5,
+                                        color: dark
+                                            ? const Color(0xFFB4B4B8)
+                                            : ZavColors.mutedFg)),
+                                Text(formatBytes(bytes),
+                                    style: TextStyle(
+                                        fontFamily: 'DMMono',
+                                        fontSize: 10,
+                                        color: dark
+                                            ? const Color(0xFFB4B4B8)
+                                            : ZavColors.mutedFg)),
+                              ],
+                            ),
                           ],
                         ),
                         const SizedBox(height: 10),
                         _searchBox(dark),
                         const SizedBox(height: 10),
                         _chips(dark),
+                        if (_platforms(all).length > 1) ...[
+                          const SizedBox(height: 8),
+                          _platformChips(all, dark),
+                        ],
                         const SizedBox(height: 10),
-                        _sortRow(dark),
+                        _sortRow(dark, records),
                         const SizedBox(height: 14),
                         if (records.isEmpty)
                           Padding(
@@ -192,20 +217,11 @@ class _GalleryScreenState extends State<GalleryScreen> {
                                           : ZavColors.mutedFg)),
                             ),
                           )
+                        else if (_sort == _GallerySort.newest ||
+                            _sort == _GallerySort.oldest)
+                          ..._grouped(context, records)
                         else
-                          GridView.builder(
-                            shrinkWrap: true,
-                            physics: const NeverScrollableScrollPhysics(),
-                            gridDelegate:
-                                const SliverGridDelegateWithFixedCrossAxisCount(
-                              crossAxisCount: 2,
-                              crossAxisSpacing: 12,
-                              mainAxisSpacing: 12,
-                              childAspectRatio: 0.82,
-                            ),
-                            itemCount: records.length,
-                            itemBuilder: (context, i) => _tile(context, records[i]),
-                          ),
+                          _grid(context, records),
                       ],
                     );
                   },
@@ -284,9 +300,128 @@ class _GalleryScreenState extends State<GalleryScreen> {
     );
   }
 
-  Widget _sortRow(bool dark) {
+  /// Platform yang benar-benar ada di galeri, urut abjad.
+  List<String> _platforms(List<HistoryRecord> all) {
+    final set = <String>{};
+    for (final r in all) {
+      if (r.platform.trim().isNotEmpty) set.add(r.platform);
+    }
+    return set.toList()..sort();
+  }
+
+  Widget _platformChips(List<HistoryRecord> all, bool dark) {
+    final platforms = _platforms(all);
+    final items = <(String?, String)>[
+      (null, 'Semua platform'),
+      for (final p in platforms) (p, p),
+    ];
+    return SingleChildScrollView(
+      scrollDirection: Axis.horizontal,
+      child: Row(
+        children: [
+          for (final (value, label) in items) ...[
+            GestureDetector(
+              onTap: () => setState(() => _platform = value),
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
+                decoration: BoxDecoration(
+                  color: _platform == value
+                      ? ZavColors.accent.withValues(alpha: 0.15)
+                      : Colors.transparent,
+                  border: Border.all(
+                      color: _platform == value
+                          ? ZavColors.accent
+                          : (dark ? ZavColors.darkInk : ZavColors.ink),
+                      width: 1.5),
+                ),
+                child: Text(label,
+                    style: TextStyle(
+                        fontFamily: 'DMMono',
+                        fontSize: 9.5,
+                        fontWeight: FontWeight.w500,
+                        color: _platform == value ? ZavColors.accent : null)),
+              ),
+            ),
+            const SizedBox(width: 6),
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _grid(BuildContext context, List<HistoryRecord> records) =>
+      GridView.builder(
+        shrinkWrap: true,
+        physics: const NeverScrollableScrollPhysics(),
+        gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+          crossAxisCount: 2,
+          crossAxisSpacing: 12,
+          mainAxisSpacing: 12,
+          childAspectRatio: 0.82,
+        ),
+        itemCount: records.length,
+        itemBuilder: (context, i) => _tile(context, records[i]),
+      );
+
+  /// Kelompokkan per hari supaya galeri panjang tetap kebaca. Urutan grup
+  /// mengikuti urutan records (yang sudah di-sort), bukan urutan map.
+  List<Widget> _grouped(BuildContext context, List<HistoryRecord> records) {
+    final groups = <String, List<HistoryRecord>>{};
+    for (final r in records) {
+      groups.putIfAbsent(_dayLabel(r.savedAt), () => []).add(r);
+    }
+    final out = <Widget>[];
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    groups.forEach((label, items) {
+      out.add(Padding(
+        padding: const EdgeInsets.only(bottom: 8, top: 4),
+        child: Row(
+          children: [
+            Text(label,
+                style: TextStyle(
+                    fontFamily: 'DMMono',
+                    fontSize: 9.5,
+                    letterSpacing: 1,
+                    fontWeight: FontWeight.w500,
+                    color: dark ? const Color(0xFFB4B4B8) : ZavColors.mutedFg)),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Divider(
+                  color: dark ? ZavColors.darkInk : ZavColors.ink, height: 1),
+            ),
+            const SizedBox(width: 8),
+            Text('${items.length}',
+                style: TextStyle(
+                    fontFamily: 'DMMono',
+                    fontSize: 9.5,
+                    color: dark ? const Color(0xFFB4B4B8) : ZavColors.mutedFg)),
+          ],
+        ),
+      ));
+      out.add(_grid(context, items));
+      out.add(const SizedBox(height: 12));
+    });
+    return out;
+  }
+
+  String _dayLabel(DateTime when) {
+    final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+    final day = DateTime(when.year, when.month, when.day);
+    final diff = today.difference(day).inDays;
+    if (diff == 0) return 'HARI INI';
+    if (diff == 1) return 'KEMARIN';
+    const months = [
+      'JAN', 'FEB', 'MAR', 'APR', 'MEI', 'JUN',
+      'JUL', 'AGU', 'SEP', 'OKT', 'NOV', 'DES',
+    ];
+    return '${day.day} ${months[day.month - 1]} ${day.year}';
+  }
+
+  Widget _sortRow(bool dark, List<HistoryRecord> records) {
     final label = switch (_sort) {
       _GallerySort.newest => 'Terbaru',
+      _GallerySort.oldest => 'Terlama',
       _GallerySort.largest => 'Terbesar',
       _GallerySort.name => 'Nama A-Z',
     };
@@ -297,6 +432,21 @@ class _GalleryScreenState extends State<GalleryScreen> {
                 fontFamily: 'DMMono',
                 fontSize: 9.5,
                 color: dark ? const Color(0xFFB4B4B8) : ZavColors.mutedFg)),
+        if (records.isNotEmpty) ...[
+          const SizedBox(width: 12),
+          GestureDetector(
+            onTap: () => setState(() {
+              _selecting = true;
+              _selected.addAll(records.map((r) => r.path));
+            }),
+            child: const Text('PILIH SEMUA',
+                style: TextStyle(
+                    fontFamily: 'DMMono',
+                    fontSize: 9.5,
+                    fontWeight: FontWeight.w500,
+                    color: ZavColors.accent)),
+          ),
+        ],
         const Spacer(),
         GestureDetector(
           onTap: () => setState(() {
@@ -536,6 +686,23 @@ class _GalleryScreenState extends State<GalleryScreen> {
                     icon: Icons.share,
                     onTap: () => Share.shareXFiles([XFile(record.path)]),
                   ),
+                  NeoButton(
+                    label: 'Ganti nama',
+                    icon: Icons.drive_file_rename_outline,
+                    onTap: () {
+                      Navigator.of(context).pop();
+                      _rename(context, record);
+                    },
+                  ),
+                  NeoButton(
+                    label: 'Salin path',
+                    icon: Icons.copy,
+                    onTap: () {
+                      Clipboard.setData(ClipboardData(text: record.path));
+                      Navigator.of(context).pop();
+                      zavToast(context, 'Path disalin');
+                    },
+                  ),
                   if (record.sourceUrl != null)
                     NeoButton(
                       label: 'Sumber',
@@ -592,5 +759,51 @@ class _GalleryScreenState extends State<GalleryScreen> {
       if (await file.exists()) await file.delete();
     } catch (_) {}
     await history.remove(record.path);
+  }
+
+  Future<void> _rename(BuildContext context, HistoryRecord record) async {
+    final controller = TextEditingController(
+        text: record.fileName.contains('.')
+            ? record.fileName.substring(0, record.fileName.lastIndexOf('.'))
+            : record.fileName);
+    final name = await showDialog<String>(
+      context: context,
+      builder: (_) => AlertDialog(
+        backgroundColor: Theme.of(context).brightness == Brightness.dark
+            ? ZavColors.darkCard
+            : ZavColors.card,
+        shape: const RoundedRectangleBorder(
+          borderRadius: BorderRadius.zero,
+          side: BorderSide(color: ZavColors.ink, width: 2),
+        ),
+        title: const Text('Ganti nama file',
+            style: TextStyle(fontFamily: 'Anton', letterSpacing: 0.5)),
+        content: TextField(
+          controller: controller,
+          autofocus: true,
+          style: const TextStyle(fontFamily: 'DMMono', fontSize: 12),
+          decoration: const InputDecoration(hintText: 'nama file'),
+        ),
+        actions: [
+          NeoButton(
+              label: 'Batal',
+              small: true,
+              onTap: () => Navigator.of(context).pop()),
+          NeoButton(
+              label: 'Simpan',
+              filled: true,
+              small: true,
+              onTap: () => Navigator.of(context).pop(controller.text)),
+        ],
+      ),
+    );
+    if (name == null || name.trim().isEmpty) return;
+    final newPath = await history.rename(record.path, name);
+    if (!context.mounted) return;
+    zavToast(
+        context,
+        newPath == null
+            ? 'Gagal mengganti nama'
+            : 'Disimpan: ${newPath.split('/').last}');
   }
 }

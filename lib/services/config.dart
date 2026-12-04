@@ -18,6 +18,10 @@ class AppConfig {
   static const _kSlidesVideo = 'slides_to_video';
   static const _kStoragePrompt = 'storage_prompt_done';
   static const _kSearches = 'recent_searches';
+  static const _kAutoClip = 'auto_clipboard';
+  static const _kDefaultQuality = 'default_quality';
+  static const _kMaxParallel = 'max_parallel';
+  static const _kQueuePaused = 'queue_paused';
 
   static Future<AppConfig> load() async {
     final prefs = await SharedPreferences.getInstance();
@@ -89,4 +93,30 @@ class AppConfig {
   bool get storagePromptDone => _prefs.getBool(_kStoragePrompt) ?? false;
 
   Future<void> markStoragePromptDone() => _prefs.setBool(_kStoragePrompt, true);
+
+  /// Cek clipboard otomatis waktu app dibuka. Bisa dimatikan kalau user tidak
+  /// mau app membaca clipboard — chip "ada link" lalu tidak muncul.
+  bool get autoClipboard => _prefs.getBool(_kAutoClip) ?? true;
+
+  Future<void> setAutoClipboard(bool value) => _prefs.setBool(_kAutoClip, value);
+
+  /// Pilihan kualitas awal di layar hasil: `auto` (HD bersih), `best`, `hd`,
+  /// `sd`, `audio`, atau label kualitas persis dari provider.
+  String get defaultQuality => _prefs.getString(_kDefaultQuality) ?? 'auto';
+
+  Future<void> setDefaultQuality(String value) =>
+      _prefs.setString(_kDefaultQuality, value);
+
+  /// Berapa unduhan yang boleh jalan bersamaan (1–3). Antrian tetap FIFO.
+  int get maxParallel => (_prefs.getInt(_kMaxParallel) ?? 1).clamp(1, 3);
+
+  Future<void> setMaxParallel(int value) =>
+      _prefs.setInt(_kMaxParallel, value.clamp(1, 3));
+
+  /// Jeda antrian bertahan setelah app ditutup, supaya tidak tiba-tiba lanjut
+  /// mengunduh di kuota user.
+  bool get queuePaused => _prefs.getBool(_kQueuePaused) ?? false;
+
+  Future<void> setQueuePaused(bool value) =>
+      _prefs.setBool(_kQueuePaused, value);
 }

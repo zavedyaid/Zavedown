@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
 import 'package:open_filex/open_filex.dart';
 import 'package:share_plus/share_plus.dart';
+import 'package:url_launcher/url_launcher.dart';
 import 'package:video_player/video_player.dart';
 
 import '../core/anim.dart';
@@ -61,12 +62,53 @@ class _ResultScreenState extends State<ResultScreen> {
     _selected = _defaultIndex();
   }
 
+  /// Pilihan awal mengikuti setelan "Kualitas default": otomatis (video HD
+  /// bersih), terbaik, HD, SD, audio, atau label persis dari provider.
   int _defaultIndex() {
     final ds = widget.result.downloads;
-    for (var i = 0; i < ds.length; i++) {
-      if (ds[i].isVideo && !ds[i].watermark) return i;
+    int? firstWhere(bool Function(DownloadOption) test) {
+      for (var i = 0; i < ds.length; i++) {
+        if (test(ds[i])) return i;
+      }
+      return null;
     }
-    return 0;
+
+    final cleanVideo = firstWhere((d) => d.isVideo && !d.watermark);
+    final clean = firstWhere((d) => !d.watermark);
+    final pref = widget.config.defaultQuality.toLowerCase();
+    switch (pref) {
+      case 'audio':
+        return firstWhere((d) => d.isAudio) ?? 0;
+      case 'hd':
+        return firstWhere((d) =>
+                (d.quality ?? '').toLowerCase().contains('hd') && !d.watermark) ??
+            cleanVideo ??
+            clean ??
+            0;
+      case 'sd':
+        return firstWhere((d) =>
+                (d.quality ?? '').toLowerCase().contains('sd') && !d.watermark) ??
+            cleanVideo ??
+            clean ??
+            0;
+      case 'best':
+        return firstWhere((d) => !d.watermark && !d.isImage) ?? clean ?? 0;
+      case 'auto':
+        return cleanVideo ?? clean ?? 0;
+      default:
+        return firstWhere((d) =>
+                (d.quality ?? '').toLowerCase() == pref ||
+                d.label.toLowerCase().contains(pref)) ??
+            cleanVideo ??
+            0;
+    }
+  }
+
+  /// Salin semua URL unduhan (satu per baris) untuk dipakai di browser/IDM.
+  void _copyAllLinks() {
+    final links = widget.result.downloads.map((o) => o.url).join('\n');
+    Clipboard.setData(ClipboardData(text: links));
+    zavToast(context, '${widget.result.downloads.length} link disalin');
   }
 
   void _download() {
@@ -705,12 +747,27 @@ class _ResultScreenState extends State<ResultScreen> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Text('SELECT DOWNLOAD FORMAT & QUALITY',
-            style: TextStyle(
-                fontFamily: 'Anton',
-                fontSize: 15,
-                letterSpacing: 0.4,
-                color: line)),
+        Row(
+          children: [
+            Expanded(
+              child: Text('SELECT DOWNLOAD FORMAT & QUALITY',
+                  style: TextStyle(
+                      fontFamily: 'Anton',
+                      fontSize: 15,
+                      letterSpacing: 0.4,
+                      color: line)),
+            ),
+            GestureDetector(
+              onTap: _copyAllLinks,
+              child: const Text('SALIN SEMUA',
+                  style: TextStyle(
+                      fontFamily: 'DMMono',
+                      fontSize: 9.5,
+                      fontWeight: FontWeight.w500,
+                      color: ZavColors.accent)),
+            ),
+          ],
+        ),
         const SizedBox(height: 12),
         for (var i = 0; i < ds.length; i++)
           Padding(
@@ -776,6 +833,21 @@ class _ResultScreenState extends State<ResultScreen> {
                               color: selected
                                   ? Colors.white.withValues(alpha: 0.9)
                                   : (dark ? const Color(0xFFB4B4B8) : ZavColors.mutedFg))),
+                      GestureDetector(
+                        onTap: () => launchUrl(Uri.parse(o.url),
+                            mode: LaunchMode.externalApplication),
+                        child: Padding(
+                          padding: const EdgeInsets.only(top: 2),
+                          child: Text('BUKA DI BROWSER',
+                              style: TextStyle(
+                                  fontFamily: 'DMMono',
+                                  fontSize: 8.5,
+                                  fontWeight: FontWeight.w500,
+                                  color: selected
+                                      ? Colors.white.withValues(alpha: 0.9)
+                                      : ZavColors.accent)),
+                        ),
+                      ),
                     ],
                   ),
                 ),

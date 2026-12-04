@@ -12,6 +12,7 @@ import '../services/download_manager.dart';
 import '../services/engine.dart';
 import '../services/history_store.dart';
 import '../services/http_client.dart';
+import '../services/link_tools.dart';
 import '../services/platform.dart';
 import '../services/providers/provider.dart';
 import '../services/share_intake.dart';
@@ -29,6 +30,7 @@ import 'search_screen.dart';
 import 'send_to_pc_screen.dart';
 import 'settings_screen.dart';
 import 'status_hd_screen.dart';
+import 'tools_screen.dart';
 import 'update_screen.dart';
 
 class HomeScreen extends StatefulWidget {
@@ -65,6 +67,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   /// Status mirror (dicek dari /healthz). null = belum tahu.
   bool? _serverOk;
   String? _serverVersion;
+  int? _serverLatencyMs;
+  DateTime? _serverCheckedAt;
 
   /// Hasil cek izin simpan terakhir (dipakai waktu app resume dari Settings).
   bool _storageGranted = false;
@@ -143,9 +147,11 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   /// Status nyata dari mirror — dulu tulisan "SYSTEM STATUS: ACTIVE" statis,
   /// padahal server bisa saja sedang mati.
   Future<void> _checkServer() async {
+    final watch = Stopwatch()..start();
     try {
       final res = await getUrl('$kZavedownWeb/healthz',
           timeout: const Duration(seconds: 8));
+      watch.stop();
       String? version;
       if (res.statusCode == 200) {
         try {
@@ -156,10 +162,30 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       setState(() {
         _serverOk = res.statusCode == 200;
         _serverVersion = version;
+        _serverLatencyMs = watch.elapsedMilliseconds;
+        _serverCheckedAt = DateTime.now();
       });
     } catch (_) {
-      if (mounted) setState(() => _serverOk = false);
+      watch.stop();
+      if (mounted) {
+        setState(() {
+          _serverOk = false;
+          _serverLatencyMs = null;
+          _serverCheckedAt = DateTime.now();
+        });
+      }
     }
+  }
+
+  /// Tarik-untuk-menyegarkan: cek mirror + update tanpa menutup app.
+  Future<void> _refresh() async {
+    await Future.wait([
+      _checkServer(),
+      _checkClipboard(),
+      checkAndPromptUpdate(context, widget.config),
+    ]);
+    if (!mounted) return;
+    setState(() => _history = widget.config.history);
   }
 
   /// User habis balik dari layar izin Android 11+ — kalau sudah diizinkan,
@@ -185,6 +211,10 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   /// Surfaces a link from the clipboard as a one-tap chip. Copying a link and
   /// reopening the app is the normal flow, so this saves the paste step.
   Future<void> _checkClipboard() async {
+    if (!widget.config.autoClipboard) {
+      if (_clipUrl != null && mounted) setState(() => _clipUrl = null);
+      return;
+    }
     final data = await Clipboard.getData('text/plain');
     final text = data?.text?.trim() ?? '';
     String? url;
@@ -218,6 +248,24 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     }
     _controller.text = text;
     setState(() {});
+  }
+
+  /// Ambil SEMUA link dari clipboard, isi kolom, lalu langsung submit.
+  /// Caption Instagram/TikTok sering berisi beberapa tautan sekaligus.
+  Future<void> _pasteAll() async {
+    final data = await Clipboard.getData('text/plain');
+    final links = extractUrls(data?.text ?? '');
+    if (links.isEmpty) {
+      zavToast(context, 'Tidak ada link di clipboard');
+      return;
+    }
+    _controller.text = links.join('\n');
+    setState(() {});
+    if (links.length == 1) {
+      await _submitSingle(links.first);
+    } else {
+      await _submitBatch(links);
+    }
   }
 
   void _openQueue() {
@@ -258,6 +306,15 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
 
   void _openAbout() {
     Navigator.of(context).push(zavRoute(const AboutScreen()));
+  }
+
+  void _openTools() {
+    Navigator.of(context).push(zavRoute(ToolsScreen(
+      config: widget.config,
+      engine: widget.engine,
+      manager: widget.manager,
+      history: widget.history,
+    )));
   }
 
   /// Link dari share sheet Android — langsung diresolusi tanpa mengetik.
@@ -464,9 +521,13 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                     ),
                   ),
                   Expanded(
-                    child: ListView(
-                      padding: const EdgeInsets.fromLTRB(16, 18, 16, 40),
-                      children: [
+                    child: RefreshIndicator(
+                      color: ZavColors.accent,
+                      onRefresh: _refresh,
+                      child: ListView(
+                        physics: const AlwaysScrollableScrollPhysics(),
+                        padding: const EdgeInsets.fromLTRB(16, 18, 16, 40),
+                        children: [
                         _hero(dark),
                         const SizedBox(height: 14),
                         _statusBar(dark),
@@ -514,6 +575,17 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                           onTap: _openSendToPc,
                           color: const Color(0xFF2F6BFF),
                         ),
+                        const SizedBox(height: 10),
+                        _toolCard(
+                          dark,
+                          badge: 'TK',
+                          title: 'PERKAKAS',
+                          subtitle:
+                              'Ekstrak banyak link, bersihkan tautan, estimasi '
+                              'ukuran, nama file aman, ringkasan galeri.',
+                          onTap: _openTools,
+                          color: const Color(0xFFE2762D),
+                        ),
                         if (_history.isNotEmpty) ...[
                           const SizedBox(height: 24),
                           _historySection(dark),
@@ -526,7 +598,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                         _aboutStrip(dark),
                         const SizedBox(height: 22),
                         _footer(dark),
-                      ],
+                        ],
+                      ),
                     ),
                   ),
                 ],
@@ -695,7 +768,10 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     final line = dark ? ZavColors.darkInk : ZavColors.ink;
     return EnterFade(
       delay: const Duration(milliseconds: 140),
-      child: Container(
+      child: GestureDetector(
+        onTap: _showServerSheet,
+        behavior: HitTestBehavior.opaque,
+        child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
         decoration: BoxDecoration(
           color: dark ? ZavColors.darkCard : ZavColors.card,
@@ -735,9 +811,91 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
             ),
           ],
         ),
+        ),
       ),
     );
   }
+
+  /// Detail status mirror saat bar status disentuh: versi, latensi, kapan
+  /// terakhir dicek, dan alamatnya — supaya "ACTIVE" bisa dibuktikan.
+  void _showServerSheet() {
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    final checked = _serverCheckedAt;
+    final when = checked == null
+        ? 'belum pernah'
+        : '${checked.hour.toString().padLeft(2, '0')}:'
+            '${checked.minute.toString().padLeft(2, '0')}:'
+            '${checked.second.toString().padLeft(2, '0')}';
+    showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: dark ? ZavColors.darkCard : ZavColors.card,
+      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.zero),
+      builder: (_) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.all(16),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text('STATUS MIRROR',
+                  style: TextStyle(
+                      fontFamily: 'Anton',
+                      fontSize: 17,
+                      letterSpacing: 0.5,
+                      color: dark ? ZavColors.darkInk : ZavColors.ink)),
+              const SizedBox(height: 10),
+              _sheetRow('Kondisi',
+                  _serverOk == null ? 'memeriksa…' : (_serverOk! ? 'online' : 'offline')),
+              _sheetRow('Versi', _serverVersion ?? '—'),
+              _sheetRow('Latensi',
+                  _serverLatencyMs == null ? '—' : '${_serverLatencyMs} ms'),
+              _sheetRow('Dicek', when),
+              _sheetRow('Alamat', kZavedownWeb.replaceFirst('https://', '')),
+              const SizedBox(height: 12),
+              const Text(
+                'Unduhan tetap jalan langsung di HP walau mirror mati; mirror '
+                'hanya dipakai untuk cek update dan pencarian Pinterest.',
+                style: TextStyle(fontFamily: 'DMMono', fontSize: 10, height: 1.5),
+              ),
+              const SizedBox(height: 14),
+              NeoButton(
+                label: 'Cek ulang',
+                icon: Icons.refresh,
+                small: true,
+                onTap: () {
+                  Navigator.of(context).pop();
+                  _checkServer();
+                },
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _sheetRow(String label, String value) => Padding(
+        padding: const EdgeInsets.only(bottom: 5),
+        child: Row(
+          children: [
+            SizedBox(
+              width: 78,
+              child: Text(label,
+                  style: const TextStyle(
+                      fontFamily: 'DMMono',
+                      fontSize: 10,
+                      color: ZavColors.mutedFg)),
+            ),
+            Expanded(
+              child: Text(value,
+                  style: const TextStyle(
+                      fontFamily: 'DMMono',
+                      fontSize: 11,
+                      fontWeight: FontWeight.w500)),
+            ),
+          ],
+        ),
+      );
 
   /// Blocks the page while a newer build is pending — downloading media on an
   /// outdated scraper is what breaks, so the buttons stay off until it's done.
@@ -809,14 +967,24 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
             minLines: 1,
             keyboardType: TextInputType.multiline,
             style: const TextStyle(fontFamily: 'DMMono', fontSize: 13),
+            onChanged: (_) => setState(() {}),
             decoration: const InputDecoration(
               hintText: 'https://... (bisa banyak, 1 per baris)',
             ),
           ),
+          _detectionLine(),
+          if (_controller.text.trim().isEmpty && _history.isNotEmpty)
+            _recentChips(),
           const SizedBox(height: 12),
           Row(
             children: [
               NeoButton(label: 'Tempel', icon: Icons.content_paste, small: true, onTap: _paste),
+              const SizedBox(width: 8),
+              NeoButton(
+                  label: 'Tempel semua',
+                  icon: Icons.playlist_add,
+                  small: true,
+                  onTap: _pasteAll),
               const Spacer(),
               DownloadGateButton(
                 busy: _busy,
@@ -828,6 +996,99 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
           if (_status.isNotEmpty) ...[
             const SizedBox(height: 12),
             ZavLoader(label: _status),
+          ],
+        ],
+      ),
+    );
+  }
+
+  /// Baris kecil di bawah kolom link: platform apa yang terdeteksi (atau
+  /// berapa link sekaligus), dihitung ulang tiap ketikan.
+  Widget _detectionLine() {
+    final text = _controller.text.trim();
+    if (text.isEmpty) return const SizedBox.shrink();
+    final links = extractUrls(text);
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    final muted = dark ? const Color(0xFFB4B4B8) : ZavColors.mutedFg;
+    if (links.isEmpty) {
+      return Padding(
+        padding: const EdgeInsets.only(top: 8),
+        child: Row(
+          children: [
+            const Icon(Icons.error_outline, size: 13, color: ZavColors.warn),
+            const SizedBox(width: 5),
+            Text('Belum ada link http(s) yang valid',
+                style: TextStyle(fontFamily: 'DMMono', fontSize: 9.5, color: muted)),
+          ],
+        ),
+      );
+    }
+    final platforms = <String>{};
+    for (final link in links) {
+      final p = platformOf(link);
+      if (p != 'Lainnya') platforms.add(p);
+    }
+    final label = links.length == 1
+        ? '${platforms.isEmpty ? 'Link langsung' : platforms.first} · ${hostOf(links.first)}'
+        : '${links.length} link · ${platforms.isEmpty ? 'campuran' : platforms.join(', ')}';
+    return Padding(
+      padding: const EdgeInsets.only(top: 8),
+      child: Row(
+        children: [
+          Icon(
+            platforms.isEmpty ? Icons.link : Icons.check_circle_outline,
+            size: 13,
+            color: platforms.isEmpty ? muted : ZavColors.accent,
+          ),
+          const SizedBox(width: 5),
+          Expanded(
+            child: Text(label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(fontFamily: 'DMMono', fontSize: 9.5, color: muted)),
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// Chip tautan terakhir: satu ketukan langsung mengulang link yang pernah
+  /// dipakai tanpa membuka bagian riwayat.
+  Widget _recentChips() {
+    final recent = _history.take(6).toList();
+    if (recent.isEmpty) return const SizedBox.shrink();
+    return SingleChildScrollView(
+      scrollDirection: Axis.horizontal,
+      child: Row(
+        children: [
+          for (final url in recent) ...[
+            GestureDetector(
+              onTap: () {
+                _controller.text = url;
+                _submit(url);
+              },
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
+                decoration: BoxDecoration(
+                  color: ZavColors.accent.withValues(alpha: 0.12),
+                  border: Border.all(color: ZavColors.accent, width: 1.5),
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const Icon(Icons.history, size: 11, color: ZavColors.accent),
+                    const SizedBox(width: 4),
+                    Text(platformOf(url) == 'Lainnya' ? hostOf(url) : platformOf(url),
+                        style: const TextStyle(
+                            fontFamily: 'DMMono',
+                            fontSize: 9.5,
+                            fontWeight: FontWeight.w500,
+                            color: ZavColors.accent)),
+                  ],
+                ),
+              ),
+            ),
+            const SizedBox(width: 6),
           ],
         ],
       ),

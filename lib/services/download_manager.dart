@@ -7,6 +7,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../models/media.dart';
 import 'downloader.dart';
 import 'history_store.dart';
+import 'link_tools.dart';
 
 enum TaskStatus { queued, downloading, done, error, canceled }
 
@@ -166,6 +167,25 @@ class DownloadManager extends ChangeNotifier {
   bool get isBusy => activeCount > 0;
   bool get hasFinished => _tasks.any((t) => !t.isActive);
 
+  int get queuedCount =>
+      _tasks.where((t) => t.status == TaskStatus.queued).length;
+  int get runningCount =>
+      _tasks.where((t) => t.status == TaskStatus.downloading).length;
+  int get doneCount => _tasks.where((t) => t.status == TaskStatus.done).length;
+  int get failedCount =>
+      _tasks.where((t) => t.status == TaskStatus.error).length;
+  int get canceledCount =>
+      _tasks.where((t) => t.status == TaskStatus.canceled).length;
+
+  /// Total byte dari task yang ukurannya sudah diketahui resolver (banyak
+  /// provider tidak mengirim size, jadi ini perkiraan, bukan janji).
+  int get knownBytes => _tasks.fold<int>(
+      0, (sum, t) => sum + (parseSizeLabel(t.option.size) ?? 0));
+
+  /// Berapa worker yang dipakai `_pump` — dibaca ulang tiap putaran supaya
+  /// perubahan di Pengaturan langsung berlaku tanpa restart.
+  int get _maxParallel => (_prefs?.getInt('max_parallel') ?? 1).clamp(1, 3);
+
   String _nextId() =>
       'task-${DateTime.now().microsecondsSinceEpoch}-${_seq++}';
 
@@ -198,6 +218,7 @@ class DownloadManager extends ChangeNotifier {
     _restored = true;
     final prefs = _prefs;
     if (prefs == null) return;
+    _paused = prefs.getBool('queue_paused') ?? false;
     final raw = prefs.getString(_queueKey);
     if (raw == null || raw.isEmpty) return;
     try {
@@ -252,6 +273,57 @@ class DownloadManager extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Buang hanya task yang gagal/dibatalkan; yang selesai tetap di daftar.
+  void clearFailed() {
+    _tasks.removeWhere(
+        (t) => t.status == TaskStatus.error || t.status == TaskStatus.canceled);
+    _persist();
+    notifyListeners();
+  }
+
+  /// Ulangi semua task yang gagal sekaligus (mis. setelah mirror pulih).
+  void retryAllFailed() {
+    var changed = false;
+    for (final t in _tasks) {
+      if (t.status != TaskStatus.error) continue;
+      t
+        ..status = TaskStatus.queued
+        ..error = null
+        ..progress = null
+        ..cancelRequested = false;
+      changed = true;
+    }
+    if (!changed) return;
+    notifyListeners();
+    _persist();
+    _pump();
+  }
+
+  /// Geser task yang belum mulai satu langkah lebih awal/akhir dalam antrian.
+  /// Hanya sesama task `queued` yang ditukar; yang sedang jalan tidak
+  /// dipindahkan supaya progresnya tidak kacau.
+  bool shiftQueued(String id, {required bool earlier}) {
+    final queued = _tasks.reversed
+        .where((t) => t.status == TaskStatus.queued)
+        .toList();
+    final i = queued.indexWhere((t) => t.id == id);
+    if (i < 0) return false;
+    final j = earlier ? i - 1 : i + 1;
+    if (j < 0 || j >= queued.length) return false;
+    final task = queued.removeAt(i);
+    queued.insert(j, task);
+    // Isi ulang slot queued dari belakang (paling tua = dieksekusi dulu).
+    final iter = queued.iterator;
+    for (var k = _tasks.length - 1; k >= 0; k--) {
+      if (_tasks[k].status != TaskStatus.queued) continue;
+      iter.moveNext();
+      _tasks[k] = iter.current;
+    }
+    notifyListeners();
+    _persist();
+    return true;
+  }
+
   /// Jeda antrian: tugas yang sedang jalan diselesaikan, yang berikutnya tidak
   /// dimulai sampai [resumeAll].
   bool get isPaused => _paused;
@@ -259,12 +331,14 @@ class DownloadManager extends ChangeNotifier {
   void pauseAll() {
     if (_paused) return;
     _paused = true;
+    _prefs?.setBool('queue_paused', true);
     notifyListeners();
   }
 
   void resumeAll() {
     if (!_paused) return;
     _paused = false;
+    _prefs?.setBool('queue_paused', false);
     notifyListeners();
     _pump();
   }
@@ -305,11 +379,23 @@ class DownloadManager extends ChangeNotifier {
     try {
       while (true) {
         if (_paused) break;
-        final task = _oldestQueued();
-        if (task == null) break;
-        task.status = TaskStatus.downloading;
+        // Ambil satu batch sesuai batas paralel. Dengan setelan 1 (default)
+        // perilakunya sama seperti antrian satu-slot sebelumnya.
+        final batch = <DownloadTask>[];
+        final limit = _maxParallel;
+        while (batch.length < limit) {
+          final task = _oldestQueued();
+          if (task == null) break;
+          task.status = TaskStatus.downloading;
+          batch.add(task);
+        }
+        if (batch.isEmpty) break;
         notifyListeners();
-        await _run(task);
+        if (batch.length == 1) {
+          await _run(batch.single);
+        } else {
+          await Future.wait(batch.map(_run));
+        }
         notifyListeners();
       }
     } finally {

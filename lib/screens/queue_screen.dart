@@ -7,6 +7,7 @@ import 'package:share_plus/share_plus.dart';
 import '../core/theme.dart';
 import '../core/ui.dart';
 import '../services/download_manager.dart';
+import '../services/link_tools.dart';
 
 /// Live view of the download queue — active tasks with progress, finished ones
 /// with open / share / retry, and cancel for anything still running.
@@ -57,42 +58,78 @@ class QueueScreen extends StatelessWidget {
   }
 
   Widget _summary(bool dark) {
-    final active = manager.activeCount;
-    final done = manager.tasks.where((t) => t.status == TaskStatus.done).length;
-    return Row(
+    final queued = manager.queuedCount;
+    final running = manager.runningCount;
+    final done = manager.doneCount;
+    final failed = manager.failedCount;
+    final canceled = manager.canceledCount;
+    final known = manager.knownBytes;
+    final line = dark ? ZavColors.darkInk : ZavColors.ink;
+    const action = TextStyle(
+        fontFamily: 'DMMono',
+        fontSize: 10.5,
+        fontWeight: FontWeight.w500,
+        color: ZavColors.accent);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Text(
-          active > 0 ? '$active SEDANG JALAN' : 'ANTRIAN KOSONG',
-          style: TextStyle(
-              fontFamily: 'Anton',
-              fontSize: 16,
-              letterSpacing: 0.5,
-              color: dark ? ZavColors.darkInk : ZavColors.ink),
-        ),
-        const Spacer(),
-        if (active > 0)
-          GestureDetector(
-            onTap: manager.isPaused ? manager.resumeAll : manager.pauseAll,
-            child: Padding(
-              padding: const EdgeInsets.only(right: 10),
-              child: Text(manager.isPaused ? 'LANJUT' : 'JEDA',
-                  style: const TextStyle(
-                      fontFamily: 'DMMono',
-                      fontSize: 11,
-                      fontWeight: FontWeight.w500,
-                      color: ZavColors.accent)),
+        Row(
+          children: [
+            Text(
+              manager.tasks.isEmpty
+                  ? 'ANTRIAN KOSONG'
+                  : running > 0
+                      ? '$running SEDANG JALAN'
+                      : (manager.isPaused ? 'ANTRIAN DIJEDA' : 'MENUNGGU'),
+              style: TextStyle(
+                  fontFamily: 'Anton', fontSize: 16, letterSpacing: 0.5, color: line),
             ),
+            const Spacer(),
+            Text(
+              [
+                '$queued antri',
+                if (done > 0) '$done selesai',
+                if (failed > 0) '$failed gagal',
+                if (known > 0) '±${humanBytes(known)}',
+              ].join(' · '),
+              style: TextStyle(
+                  fontFamily: 'DMMono',
+                  fontSize: 9.5,
+                  color: dark ? const Color(0xFFB4B4B8) : ZavColors.mutedFg),
+            ),
+          ],
+        ),
+        if (manager.tasks.isNotEmpty) ...[
+          const SizedBox(height: 8),
+          Wrap(
+            spacing: 14,
+            runSpacing: 6,
+            children: [
+              if (running > 0)
+                GestureDetector(
+                  onTap: manager.isPaused ? manager.resumeAll : manager.pauseAll,
+                  child: Text(manager.isPaused ? 'LANJUT' : 'JEDA', style: action),
+                ),
+              if (failed > 0)
+                GestureDetector(
+                  onTap: manager.retryAllFailed,
+                  child: Text('ULANGI GAGAL ($failed)', style: action),
+                ),
+              if (failed > 0 || canceled > 0)
+                GestureDetector(
+                  onTap: manager.clearFailed,
+                  child: Text(
+                      'HAPUS GAGAL ($failed${canceled > 0 ? ' · $canceled batal' : ''})',
+                      style: action),
+                ),
+              if (done > 0)
+                GestureDetector(
+                  onTap: manager.clearFinished,
+                  child: const Text('BERSIHKAN SELESAI', style: action),
+                ),
+            ],
           ),
-        if (done > 0)
-          GestureDetector(
-            onTap: manager.clearFinished,
-            child: const Text('BERSIHKAN',
-                style: TextStyle(
-                    fontFamily: 'DMMono',
-                    fontSize: 11,
-                    color: ZavColors.accent,
-                    fontWeight: FontWeight.w500)),
-          ),
+        ],
       ],
     );
   }
@@ -168,6 +205,26 @@ class QueueScreen extends StatelessWidget {
                   ],
                 ),
               ),
+              if (task.status == TaskStatus.queued) ...[
+                GestureDetector(
+                  onTap: () => manager.shiftQueued(task.id, earlier: true),
+                  behavior: HitTestBehavior.opaque,
+                  child: const Padding(
+                    padding: EdgeInsets.all(6),
+                    child: Icon(Icons.keyboard_arrow_up,
+                        size: 20, color: ZavColors.accent),
+                  ),
+                ),
+                GestureDetector(
+                  onTap: () => manager.shiftQueued(task.id, earlier: false),
+                  behavior: HitTestBehavior.opaque,
+                  child: const Padding(
+                    padding: EdgeInsets.all(6),
+                    child: Icon(Icons.keyboard_arrow_down,
+                        size: 20, color: ZavColors.accent),
+                  ),
+                ),
+              ],
               if (task.status == TaskStatus.error)
                 NeoButton(label: 'Ulangi', small: true, onTap: () => manager.retry(task.id))
               else if (task.status == TaskStatus.done && task.path != null)

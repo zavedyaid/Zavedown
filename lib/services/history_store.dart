@@ -1,9 +1,11 @@
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../models/media.dart';
+import 'link_tools.dart';
 
 /// One completed download, persisted so the gallery survives restarts.
 class HistoryRecord {
@@ -42,10 +44,15 @@ class HistoryRecord {
   /// Bintang dari user; favorit selalu tampil di atas saat filter "Favorit".
   final bool favorite;
 
-  HistoryRecord copyWith({bool? favorite}) => HistoryRecord(
-        title: title,
+  HistoryRecord copyWith({
+    bool? favorite,
+    String? path,
+    String? title,
+  }) =>
+      HistoryRecord(
+        title: title ?? this.title,
         platform: platform,
-        path: path,
+        path: path ?? this.path,
         ext: ext,
         bytes: bytes,
         savedAt: savedAt,
@@ -148,6 +155,43 @@ class HistoryStore extends ChangeNotifier {
     _records.removeWhere((e) => e.path == path);
     await _save();
     notifyListeners();
+  }
+
+  /// Ganti nama file di disk dan di galeri. Folder tetap; ekstensi asli
+  /// dipertahankan kalau [newName] tidak membawanya. Nama bentrok dibuat unik
+  /// (`-2`, `-3`, …) supaya tidak menimpa file lain.
+  Future<String?> rename(String path, String newName) async {
+    _load();
+    final i = _records.indexWhere((e) => e.path == path);
+    if (i < 0) return null;
+    final record = _records[i];
+    final dot = path.lastIndexOf('.');
+    final ext = dot > 0 ? path.substring(dot + 1) : record.ext;
+    final base = newName.trim().isEmpty ? record.title : newName.trim();
+    var candidate = safeFileName(base, ext: ext);
+    final dir = File(path).parent.path;
+    var target = '$dir/$candidate';
+    var n = 1;
+    while (target != path && File(target).existsSync()) {
+      n++;
+      candidate = numberedName(safeFileName(base, ext: ext), n);
+      target = '$dir/$candidate';
+    }
+    try {
+      if (await File(path).exists()) {
+        final moved = await File(path).rename(target);
+        target = moved.path;
+      }
+    } catch (_) {
+      return null;
+    }
+    _records[i] = record.copyWith(
+      path: target,
+      title: base,
+    );
+    await _save();
+    notifyListeners();
+    return target;
   }
 
   /// Bintang favorit. Disimpan per path supaya tetap ada walau app ditutup.
