@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:http/http.dart' as http;
 import 'package:open_filex/open_filex.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:video_player/video_player.dart';
@@ -39,6 +40,10 @@ class ResultScreen extends StatefulWidget {
 
 class _ResultScreenState extends State<ResultScreen> {
   final Map<int, DownloadTask> _tasks = {};
+
+  /// Ukuran file hasil "cek dulu" (HEAD / Range) untuk opsi yang tidak
+  /// membawa size dari resolver.
+  final Map<int, String> _sizes = {};
   final SlideBundle _slides = SlideBundle();
   List<File>? _slideFiles;
   bool _slideBusy = false;
@@ -653,6 +658,47 @@ class _ResultScreenState extends State<ResultScreen> {
 
   // ------------------------------------------------------- format & quality
 
+  /// Cek ukuran sebelum mengunduh: banyak CDN tidak mengirim size di metadata
+  /// resolver, tapi menjawab HEAD (atau GET Range 0-0) dengan content-length.
+  Future<void> _probeSize(int index, DownloadOption o) async {
+    setState(() => _sizes[index] = '…');
+    try {
+      var total = 0;
+      final head = http.Request('HEAD', Uri.parse(o.url));
+      head.headers['User-Agent'] = kBrowserUA;
+      if (o.headers != null) head.headers.addAll(o.headers!);
+      try {
+        final res =
+            await httpClient.send(head).timeout(const Duration(seconds: 12));
+        total = res.contentLength ?? 0;
+        if (total <= 0) {
+          total = int.tryParse(res.headers['content-length'] ?? '') ?? 0;
+        }
+      } catch (_) {}
+
+      if (total <= 0) {
+        final get = http.Request('GET', Uri.parse(o.url));
+        get.headers['User-Agent'] = kBrowserUA;
+        get.headers['Range'] = 'bytes=0-0';
+        if (o.headers != null) get.headers.addAll(o.headers!);
+        final res =
+            await httpClient.send(get).timeout(const Duration(seconds: 15));
+        final range = res.headers['content-range'] ?? '';
+        final m = RegExp(r'/(\d+)$').firstMatch(range);
+        if (m != null) total = int.tryParse(m.group(1)!) ?? 0;
+        // Jangan buang body tanpa dibaca: tutup stream.
+        await res.stream.drain<void>();
+      }
+
+      if (!mounted) return;
+      setState(() {
+        _sizes[index] = total > 0 ? formatBytes(total) : 'tidak diketahui';
+      });
+    } catch (e) {
+      if (mounted) setState(() => _sizes[index] = 'gagal cek');
+    }
+  }
+
   Widget _formatSection(bool dark) {
     final line = dark ? ZavColors.darkInk : ZavColors.ink;
     final ds = widget.result.downloads;
@@ -740,7 +786,25 @@ class _ResultScreenState extends State<ResultScreen> {
                           fontSize: 9.5,
                           color: selected
                               ? Colors.white.withValues(alpha: 0.9)
-                              : (dark ? const Color(0xFFB4B4B8) : ZavColors.mutedFg))),
+                              : (dark ? const Color(0xFFB4B4B8) : ZavColors.mutedFg)))
+                else if (_sizes[index] != null)
+                  Text(_sizes[index]!,
+                      style: TextStyle(
+                          fontFamily: 'DMMono',
+                          fontSize: 9.5,
+                          color: selected
+                              ? Colors.white.withValues(alpha: 0.9)
+                              : (dark ? const Color(0xFFB4B4B8) : ZavColors.mutedFg)))
+                else
+                  GestureDetector(
+                    onTap: () => _probeSize(index, o),
+                    child: Text('CEK UKURAN',
+                        style: TextStyle(
+                            fontFamily: 'DMMono',
+                            fontSize: 8.5,
+                            fontWeight: FontWeight.w500,
+                            color: selected ? Colors.white : ZavColors.accent)),
+                  ),
                 const SizedBox(width: 8),
                 Container(
                   width: 20,

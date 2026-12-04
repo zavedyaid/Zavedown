@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../services/updater.dart';
 import 'anim.dart';
@@ -447,4 +448,10 @@ void zavToast(BuildContext context, String message) {
   ScaffoldMessenger.of(context)
     ..hideCurrentSnackBar()
     ..showSnackBar(SnackBar(content: Text(message), duration: const Duration(seconds: 3)));
+}
+
+/// Salin ke clipboard + konfirmasi singkat.
+Future<void> zavCopy(BuildContext context, String text, {String? toast}) async {
+  await Clipboard.setData(ClipboardData(text: text));
+  if (context.mounted) zavToast(context, toast ?? 'Disalin ke clipboard');
 }
