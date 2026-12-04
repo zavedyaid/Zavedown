@@ -1,6 +1,8 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import '../models/media.dart';
 import 'downloader.dart';
@@ -35,21 +37,121 @@ class DownloadTask {
       scheduledAt != null &&
       scheduledAt!.isAfter(DateTime.now());
   String get title => result.title;
+
+  /// Task yang belum mulai — satu-satunya yang perlu disimpan ke disk supaya
+  /// antrian tidak hilang saat app ditutup.
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'result': _resultJson(result),
+        'option': _optionJson(option),
+        if (scheduledAt != null) 'scheduledAt': scheduledAt!.toIso8601String(),
+      };
+
+  static DownloadTask? fromJson(Map<String, dynamic> j) {
+    final result = _resultFromJson(j['result']);
+    final option = _optionFromJson(j['option']);
+    if (result == null || option == null) return null;
+    final at = DateTime.tryParse(j['scheduledAt']?.toString() ?? '');
+    return DownloadTask(
+      id: j['id']?.toString() ?? 'task-${DateTime.now().microsecondsSinceEpoch}',
+      result: result,
+      option: option,
+    )..scheduledAt = at;
+  }
+
+  static Map<String, dynamic> _optionJson(DownloadOption o) => {
+        'label': o.label,
+        'url': o.url,
+        if (o.quality != null) 'quality': o.quality,
+        if (o.format != null) 'format': o.format,
+        'watermark': o.watermark,
+        if (o.size != null) 'size': o.size,
+        if (o.headers != null) 'headers': o.headers,
+        if (o.audioUrl != null) 'audioUrl': o.audioUrl,
+        if (o.audioFormat != null) 'audioFormat': o.audioFormat,
+      };
+
+  static DownloadOption? _optionFromJson(Object? raw) {
+    if (raw is! Map) return null;
+    final j = raw.cast<String, dynamic>();
+    final url = j['url']?.toString() ?? '';
+    if (url.isEmpty) return null;
+    return DownloadOption(
+      label: j['label']?.toString() ?? 'Download',
+      url: url,
+      quality: j['quality']?.toString(),
+      format: j['format']?.toString(),
+      watermark: j['watermark'] == true,
+      size: j['size']?.toString(),
+      headers: (j['headers'] as Map?)?.cast<String, String>(),
+      audioUrl: j['audioUrl']?.toString(),
+      audioFormat: j['audioFormat']?.toString(),
+    );
+  }
+
+  static Map<String, dynamic> _resultJson(MediaResult r) => {
+        'platform': r.platform,
+        'title': r.title,
+        'downloads': r.downloads.map(_optionJson).toList(),
+        if (r.author != null) 'author': r.author,
+        if (r.authorHandle != null) 'authorHandle': r.authorHandle,
+        if (r.authorAvatar != null) 'authorAvatar': r.authorAvatar,
+        if (r.thumbnail != null) 'thumbnail': r.thumbnail,
+        if (r.duration != null) 'duration': r.duration,
+        if (r.sourceUrl != null) 'sourceUrl': r.sourceUrl,
+        if (r.provider.isNotEmpty) 'provider': r.provider,
+      };
+
+  static MediaResult? _resultFromJson(Object? raw) {
+    if (raw is! Map) return null;
+    final j = raw.cast<String, dynamic>();
+    final downloads = (j['downloads'] as List?)
+            ?.map(_optionFromJson)
+            .whereType<DownloadOption>()
+            .toList() ??
+        const <DownloadOption>[];
+    if (downloads.isEmpty) return null;
+    return MediaResult(
+      platform: j['platform']?.toString() ?? 'link',
+      title: j['title']?.toString() ?? 'Media',
+      downloads: downloads,
+      author: j['author']?.toString(),
+      authorHandle: j['authorHandle']?.toString(),
+      authorAvatar: j['authorAvatar']?.toString(),
+      thumbnail: j['thumbnail']?.toString(),
+      duration: (j['duration'] as num?)?.toInt(),
+      sourceUrl: j['sourceUrl']?.toString(),
+      provider: j['provider']?.toString() ?? '',
+    );
+  }
 }
 
 /// A single-slot download queue. Everything (single link, quality pick, batch)
 /// funnels through here, so progress, cancel and the history gallery all work
 /// the same way regardless of where a download started.
+///
+/// Tasks that have not started yet are persisted to [SharedPreferences], so
+/// closing the app no longer throws the queue away, and a task scheduled for
+/// later gets a timer even if it was queued in a previous session.
 class DownloadManager extends ChangeNotifier {
-  DownloadManager({required this.history, FileDownloader? downloader})
-      : _downloader = downloader ?? FileDownloader();
+  DownloadManager({
+    required this.history,
+    FileDownloader? downloader,
+    SharedPreferences? prefs,
+  })  : _downloader = downloader ?? FileDownloader(),
+        _prefs = prefs;
 
   final HistoryStore history;
   final FileDownloader _downloader;
+  final SharedPreferences? _prefs;
+
+  static const _queueKey = 'download_queue';
 
   final List<DownloadTask> _tasks = [];
   int _seq = 0;
   bool _running = false;
+  Timer? _wake;
+  bool _restored = false;
 
   /// Progress arrives per network chunk; rebuilding every listener 100x/second
   /// is what makes the UI stutter during a download. Coalesce to ~5 fps.
@@ -63,23 +165,58 @@ class DownloadManager extends ChangeNotifier {
   bool get isBusy => activeCount > 0;
   bool get hasFinished => _tasks.any((t) => !t.isActive);
 
+  String _nextId() =>
+      'task-${DateTime.now().microsecondsSinceEpoch}-${_seq++}';
+
   DownloadTask enqueue(MediaResult result, DownloadOption option) {
-    final task = DownloadTask(id: 'task-${_seq++}', result: result, option: option);
+    final task = DownloadTask(id: _nextId(), result: result, option: option);
     _tasks.insert(0, task);
     notifyListeners();
+    _persist();
     _pump();
     return task;
   }
 
-  /// Queues a download that only starts at [at]. Works while the app is open.
+  /// Queues a download that only starts at [at]. Works while the app is open;
+  /// the task is persisted so a restart keeps the schedule too.
   DownloadTask schedule(MediaResult result, DownloadOption option, DateTime at) {
-    final task = DownloadTask(id: 'task-${_seq++}', result: result, option: option)
+    final task = DownloadTask(id: _nextId(), result: result, option: option)
       ..scheduledAt = at;
     _tasks.insert(0, task);
     notifyListeners();
-    final ms = at.difference(DateTime.now()).inMilliseconds;
-    Timer(Duration(milliseconds: ms < 0 ? 0 : ms), _pump);
+    _persist();
+    _armSchedule();
     return task;
+  }
+
+  /// Restores the not-yet-started tasks saved by a previous session. Safe to
+  /// call more than once; downloads that were mid-flight stay gone (their
+  /// partial file is meaningless without a resume offset).
+  Future<void> restore() async {
+    if (_restored) return;
+    _restored = true;
+    final prefs = _prefs;
+    if (prefs == null) return;
+    final raw = prefs.getString(_queueKey);
+    if (raw == null || raw.isEmpty) return;
+    try {
+      final list = jsonDecode(raw) as List;
+      final restored = list
+          .whereType<Map>()
+          .map((e) => DownloadTask.fromJson(e.cast<String, dynamic>()))
+          .whereType<DownloadTask>()
+          .toList();
+      if (restored.isEmpty) return;
+      // `restored` sudah urut terbaru-dulu (sama seperti `_tasks`); jangan
+      // dibalik, itu membuat antrian lama tereksekusi terbalik.
+      _tasks.addAll(restored);
+      notifyListeners();
+      _armSchedule();
+      _pump();
+    } catch (_) {
+      // Corrupt queue: just start clean.
+      await prefs.remove(_queueKey);
+    }
   }
 
   void cancel(String id) {
@@ -87,6 +224,7 @@ class DownloadManager extends ChangeNotifier {
     if (task == null) return;
     if (task.status == TaskStatus.queued) {
       task.status = TaskStatus.canceled;
+      _persist();
       notifyListeners();
     } else if (task.status == TaskStatus.downloading) {
       task.cancelRequested = true;
@@ -103,11 +241,13 @@ class DownloadManager extends ChangeNotifier {
       ..progress = null
       ..cancelRequested = false;
     notifyListeners();
+    _persist();
     _pump();
   }
 
   void clearFinished() {
     _tasks.removeWhere((t) => !t.isActive);
+    _persist();
     notifyListeners();
   }
 
@@ -116,6 +256,29 @@ class DownloadManager extends ChangeNotifier {
       if (t.id == id) return t;
     }
     return null;
+  }
+
+  /// Jadwalkan timer untuk task terjadwal paling awal. Tanpa ini, task yang
+  /// dijadwalkan ke depan tidak pernah dibangunkan karena `_pump` berhenti
+  /// begitu tidak ada task yang siap.
+  void _armSchedule() {
+    _wake?.cancel();
+    _wake = null;
+    DateTime? earliest;
+    for (final t in _tasks) {
+      if (t.status != TaskStatus.queued) continue;
+      final at = t.scheduledAt;
+      if (at == null) continue;
+      if (at.isBefore(DateTime.now())) continue;
+      if (earliest == null || at.isBefore(earliest)) earliest = at;
+    }
+    if (earliest == null) return;
+    var ms = earliest.difference(DateTime.now()).inMilliseconds;
+    if (ms < 0) ms = 0;
+    _wake = Timer(Duration(milliseconds: ms), () {
+      _wake = null;
+      _pump();
+    });
   }
 
   Future<void> _pump() async {
@@ -133,6 +296,7 @@ class DownloadManager extends ChangeNotifier {
     } finally {
       _running = false;
       notifyListeners();
+      _armSchedule();
     }
   }
 
@@ -172,6 +336,7 @@ class DownloadManager extends ChangeNotifier {
         try {
           await file.delete();
         } catch (_) {}
+        _persist();
         return;
       }
       task
@@ -188,13 +353,39 @@ class DownloadManager extends ChangeNotifier {
         thumbnail: task.result.thumbnail,
         sourceUrl: task.result.sourceUrl,
         quality: task.option.quality,
+        author: task.result.author,
       ));
+      _persist();
     } catch (e) {
       task
         ..stage = null
         ..status = TaskStatus.error
         ..error = e.toString();
+      _persist();
       notifyListeners();
     }
+  }
+
+  /// Simpan task yang belum mulai (queued) ke disk. Yang sedang jalan tidak
+  /// disimpan: tanpa resume offset, file setengah jadi tidak bisa dilanjutkan.
+  void _persist() {
+    final prefs = _prefs;
+    if (prefs == null) return;
+    final queued = _tasks
+        .where((t) => t.status == TaskStatus.queued)
+        .map((t) => t.toJson())
+        .toList();
+    if (queued.isEmpty) {
+      prefs.remove(_queueKey);
+    } else {
+      prefs.setString(_queueKey, jsonEncode(queued));
+    }
+  }
+
+  @override
+  void dispose() {
+    _wake?.cancel();
+    _wake = null;
+    super.dispose();
   }
 }

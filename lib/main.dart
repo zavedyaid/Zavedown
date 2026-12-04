@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import 'core/theme.dart';
@@ -6,12 +8,13 @@ import 'services/config.dart';
 import 'services/download_manager.dart';
 import 'services/engine.dart';
 import 'services/history_store.dart';
-
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
   final config = await AppConfig.load();
   final history = HistoryStore(config.prefs);
-  final manager = DownloadManager(history: history);
+  final manager = DownloadManager(history: history, prefs: config.prefs);
+  // Antrian + jadwal dari sesi sebelumnya dipulihkan sebelum UI tampil.
+  unawaited(manager.restore());
   runApp(ZaveDownApp(config: config, history: history, manager: manager));
 }
 

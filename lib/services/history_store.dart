@@ -17,6 +17,9 @@ class HistoryRecord {
     this.thumbnail,
     this.sourceUrl,
     this.quality,
+    this.author,
+    this.caption,
+    this.favorite = false,
   });
 
   final String title;
@@ -29,9 +32,39 @@ class HistoryRecord {
   final String? sourceUrl;
   final String? quality;
 
+  /// Nama pembuat postingan (kalau sumbernya menyediakan) — dipakai pencarian
+  /// di galeri dan kartu detail.
+  final String? author;
+
+  /// Caption asli postingan, ikut disimpan sebagai metadata library.
+  final String? caption;
+
+  /// Bintang dari user; favorit selalu tampil di atas saat filter "Favorit".
+  final bool favorite;
+
+  HistoryRecord copyWith({bool? favorite}) => HistoryRecord(
+        title: title,
+        platform: platform,
+        path: path,
+        ext: ext,
+        bytes: bytes,
+        savedAt: savedAt,
+        thumbnail: thumbnail,
+        sourceUrl: sourceUrl,
+        quality: quality,
+        author: author,
+        caption: caption,
+        favorite: favorite ?? this.favorite,
+      );
+
   String get fileName => path.split('/').last;
   bool get isAudio => ext == 'mp3' || ext == 'm4a';
   bool get isImage => const ['jpg', 'jpeg', 'png', 'webp'].contains(ext);
+  bool get isVideo => !isAudio && !isImage;
+
+  /// Satu string untuk kotak cari galeri: judul, author, caption, platform.
+  String get haystack =>
+      '$title ${author ?? ''} ${caption ?? ''} $platform'.toLowerCase();
 
   String get sizeLabel => formatBytes(bytes);
 
@@ -45,6 +78,9 @@ class HistoryRecord {
         if (thumbnail != null) 'thumbnail': thumbnail,
         if (sourceUrl != null) 'sourceUrl': sourceUrl,
         if (quality != null) 'quality': quality,
+        if (author != null) 'author': author,
+        if (caption != null) 'caption': caption,
+        if (favorite) 'favorite': true,
       };
 
   factory HistoryRecord.fromJson(Map<String, dynamic> j) => HistoryRecord(
@@ -57,6 +93,9 @@ class HistoryRecord {
         thumbnail: j['thumbnail']?.toString(),
         sourceUrl: j['sourceUrl']?.toString(),
         quality: j['quality']?.toString(),
+        author: j['author']?.toString(),
+        caption: j['caption']?.toString(),
+        favorite: j['favorite'] == true,
       );
 }
 
@@ -109,6 +148,43 @@ class HistoryStore extends ChangeNotifier {
     _records.removeWhere((e) => e.path == path);
     await _save();
     notifyListeners();
+  }
+
+  /// Bintang favorit. Disimpan per path supaya tetap ada walau app ditutup.
+  Future<void> toggleFavorite(String path) async {
+    _load();
+    final i = _records.indexWhere((e) => e.path == path);
+    if (i < 0) return;
+    _records[i] = _records[i].copyWith(favorite: !_records[i].favorite);
+    await _save();
+    notifyListeners();
+  }
+
+  /// True kalau [url] sudah pernah diunduh — dipakai untuk mencegah unduhan
+  /// dobel sebelum masuk antrian.
+  bool hasSource(String? url) {
+    if (url == null || url.isEmpty) return false;
+    final clean = _norm(url);
+    return records.any((r) => r.sourceUrl != null && _norm(r.sourceUrl!) == clean);
+  }
+
+  static String _norm(String url) {
+    var u = url.trim().toLowerCase();
+    final q = u.indexOf('?');
+    if (q > 0) u = u.substring(0, q);
+    if (u.endsWith('/')) u = u.substring(0, u.length - 1);
+    return u;
+  }
+
+  /// Total byte semua file yang tercatat (yang masih ada di disk).
+  (int files, int bytes) get totals {
+    var files = 0;
+    var bytes = 0;
+    for (final r in records) {
+      files++;
+      bytes += r.bytes;
+    }
+    return (files, bytes);
   }
 
   Future<void> clear() async {
