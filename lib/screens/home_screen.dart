@@ -82,9 +82,10 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     (Icons.push_pin_outlined, 'Pinterest', true),
     (Icons.cloud_queue, 'TeraBox', true),
     (Icons.link, 'Link langsung', true),
+    (Icons.reddit, 'Reddit', true),
+    (Icons.ondemand_video_outlined, 'Dailymotion', true),
     (Icons.graphic_eq, 'SoundCloud', false),
     (Icons.library_music_outlined, 'Spotify', false),
-    (Icons.ondemand_video_outlined, 'Dailymotion', false),
     (Icons.add_to_drive, 'Google Drive', false),
     (Icons.cloud_outlined, 'Mega', false),
   ];

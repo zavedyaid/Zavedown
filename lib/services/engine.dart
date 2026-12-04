@@ -8,6 +8,8 @@ import 'providers/instagram.dart';
 import 'providers/invidious.dart';
 import 'providers/pinterest.dart';
 import 'providers/provider.dart';
+import 'providers/reddit.dart';
+import 'providers/dailymotion.dart';
 import 'providers/scrape.dart';
 import 'providers/snaptik.dart';
 import 'providers/ssstik.dart';
@@ -39,6 +41,8 @@ class DownloadEngine {
           FacebookProvider(),
           InstagramProvider(),
           PinterestProvider(),
+          RedditProvider(),
+          DailymotionProvider(),
           SnaptikProvider(),
           SsstikProvider(),
           TeraboxProvider(cookie: teraboxCookie),

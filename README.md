@@ -80,12 +80,21 @@ Digenerate oleh `tool/gen_icon.py`.
 - **Schedule download** — jadwalkan unduhan pada jam tertentu.
 - **Antrian unduhan** — semua unduhan (satu link, pilih kualitas, atau batch)
   masuk ke satu antrian; progres, batal, ulangi, buka/bagikan dari layar
-  Unduhan.
+  Unduhan. Antrian yang belum mulai dan jadwal tersimpan, jadi tidak hilang
+  saat app ditutup.
 - **Batch / multi-link** — tempel banyak link sekaligus (satu per baris),
   ZaveDown selesaikan semuanya lalu masukkan ke antrian otomatis (kualitas
-  terbaik non-watermark).
+  terbaik non-watermark). Link dobel dan link yang sudah pernah diunduh
+  dilewati.
 - **Galeri riwayat** — semua file yang tersimpan tampil sebagai grid thumbnail;
-  buka, bagikan, buka folder, atau hapus per file / semua.
+  cari (judul / author / platform), filter Video / Foto / Audio / Favorit,
+  urutkan terbaru / terbesar / nama, bintang favorit, pilih banyak file untuk
+  dibagikan atau dihapus, buka folder, dan lompat ke postingan aslinya.
+- **Kirim ke PC** — HP menyalakan server HTTP kecil di Wi-Fi yang sama; buka
+  alamatnya di browser PC lalu klik file untuk mengunduh, tanpa kabel/cloud.
+- **Cek sistem** — satu layar mengetes mirror, manifes update, pencarian
+  Pinterest, Invidious, resolver scrape, izin penyimpanan dan DNS; laporannya
+  bisa disalin untuk laporan bug.
 - **Halaman "How to Use"** — 4 langkah bergambar (doodle tangan) + kartu fitur
   di beranda, plus marquee daftar platform.
 - **Tentang** — info aplikasi + pembuat.

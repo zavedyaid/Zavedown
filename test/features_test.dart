@@ -79,6 +79,63 @@ void main() {
     expect(reloaded.records.single.title, 'a');
   });
 
+  test('HistoryStore: favorit, total, dan deteksi duplikat', () async {
+    SharedPreferences.setMockInitialValues({});
+    final prefs = await SharedPreferences.getInstance();
+    final store = HistoryStore(prefs);
+
+    await store.add(HistoryRecord(
+      title: 'Video kucing',
+      platform: 'tiktok',
+      path: '/x/cat.mp4',
+      ext: 'mp4',
+      bytes: 4096,
+      savedAt: DateTime.now(),
+      sourceUrl: 'https://www.tiktok.com/@a/video/1?utm_source=share',
+      author: 'kucinglucu',
+    ));
+
+    expect(store.hasSource('https://www.tiktok.com/@a/video/1'), isTrue);
+    expect(store.hasSource('https://www.tiktok.com/@a/video/2'), isFalse);
+
+    await store.toggleFavorite('/x/cat.mp4');
+    expect(store.records.single.favorite, isTrue);
+    expect(store.totals, (1, 4096));
+    expect(store.records.single.haystack.contains('kucinglucu'), isTrue);
+
+    // Favorit ikut tersimpan.
+    final reloaded = HistoryStore(prefs);
+    expect(reloaded.records.single.favorite, isTrue);
+  });
+
+  test('DownloadManager menyimpan jadwal dan memulihkannya setelah restart',
+      () async {
+    SharedPreferences.setMockInitialValues({});
+    final prefs = await SharedPreferences.getInstance();
+    final history = HistoryStore(prefs);
+    final manager = DownloadManager(
+      history: history,
+      downloader: FakeDownloader(),
+      prefs: prefs,
+    );
+
+    final at = DateTime.now().add(const Duration(hours: 2));
+    manager.schedule(_result('nanti'), bestOption(_result('nanti')), at);
+    expect(manager.activeCount, 1);
+    expect(manager.tasks.single.isScheduled, isTrue);
+
+    // "Restart": manager baru membaca antrian dari prefs.
+    final restored = DownloadManager(
+      history: history,
+      downloader: FakeDownloader(),
+      prefs: prefs,
+    );
+    await restored.restore();
+    expect(restored.tasks.length, 1);
+    expect(restored.tasks.single.title, 'nanti');
+    expect(restored.tasks.single.isScheduled, isTrue);
+  });
+
   test('DownloadManager runs the queue FIFO and records history', () async {
     SharedPreferences.setMockInitialValues({});
     final prefs = await SharedPreferences.getInstance();

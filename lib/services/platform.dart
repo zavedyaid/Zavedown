@@ -6,6 +6,7 @@ enum PlatformKind {
   youtube,
   facebook,
   reddit,
+  dailymotion,
   pinterest,
   spotify,
   soundcloud,
@@ -44,6 +45,8 @@ const _hostMap = <String, PlatformKind>{
   'fb.watch': PlatformKind.facebook,
   'reddit.com': PlatformKind.reddit,
   'redd.it': PlatformKind.reddit,
+  'dailymotion.com': PlatformKind.dailymotion,
+  'dai.ly': PlatformKind.dailymotion,
   'pinterest.com': PlatformKind.pinterest,
   'pin.it': PlatformKind.pinterest,
   'spotify.com': PlatformKind.spotify,
@@ -88,6 +91,8 @@ String platformLabel(PlatformKind kind) {
       return 'facebook';
     case PlatformKind.reddit:
       return 'reddit';
+    case PlatformKind.dailymotion:
+      return 'dailymotion';
     case PlatformKind.pinterest:
       return 'pinterest';
     case PlatformKind.spotify:
