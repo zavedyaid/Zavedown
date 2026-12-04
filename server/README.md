@@ -15,6 +15,14 @@ belakang nginx. Isinya:
 | `POST /statushd/api/render` | `{code, quality}` → antre render 1080p60/720p60 |
 | `GET /statushd/api/status` | progress + hasil render |
 | `GET /statushd/api/source` / `result` | stream video asli / hasil (Range) |
+| `GET /pinterest/search?q=&kind=` | hasil pencarian Pinterest (`photo`/`video`) sebagai JSON kecil |
+
+Pencarian Pinterest: halaman `pinterest.com/search/pins/` membawa seluruh hasil
+di `__PWS_INITIAL_PROPS__` (~1,4 MB). Server memangkasnya jadi JSON ~2–8 KB
+(cache 10 menit), karena di data seluler request 1,4 MB sering timeout dan
+sebagian jaringan memblokir pinterest.com. Halaman yang terbaca tapi tidak punya
+pin jenis itu dijawab `200 {count:0}` — **jangan** 502, karena Cloudflare
+mengganti body 5xx dengan halaman error HTML dan app mengira Pinterest mati.
 
 Status HD memakai spool yang sama dengan bot WhatsApp
 (`/root/bot/data/statushd/<KODE>/`), jadi `.statushd <KODE>` di chat langsung
