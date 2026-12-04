@@ -70,6 +70,19 @@ class QueueScreen extends StatelessWidget {
               color: dark ? ZavColors.darkInk : ZavColors.ink),
         ),
         const Spacer(),
+        if (active > 0)
+          GestureDetector(
+            onTap: manager.isPaused ? manager.resumeAll : manager.pauseAll,
+            child: Padding(
+              padding: const EdgeInsets.only(right: 10),
+              child: Text(manager.isPaused ? 'LANJUT' : 'JEDA',
+                  style: const TextStyle(
+                      fontFamily: 'DMMono',
+                      fontSize: 11,
+                      fontWeight: FontWeight.w500,
+                      color: ZavColors.accent)),
+            ),
+          ),
         if (done > 0)
           GestureDetector(
             onTap: manager.clearFinished,

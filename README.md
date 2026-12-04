@@ -79,9 +79,10 @@ Digenerate oleh `tool/gen_icon.py`.
 - **Download priority** — Low / Medium / High.
 - **Schedule download** — jadwalkan unduhan pada jam tertentu.
 - **Antrian unduhan** — semua unduhan (satu link, pilih kualitas, atau batch)
-  masuk ke satu antrian; progres, batal, ulangi, buka/bagikan dari layar
-  Unduhan. Antrian yang belum mulai dan jadwal tersimpan, jadi tidak hilang
-  saat app ditutup.
+  masuk ke satu antrian; progres, jeda/lanjut, batal, ulangi, buka/bagikan
+  dari layar Unduhan. Antrian yang belum mulai dan jadwal tersimpan, jadi
+  tidak hilang saat app ditutup. Unduhan yang terputus melanjutkan dari byte
+  terakhir (`.part` + `Range`), bukan mengulang dari nol.
 - **Batch / multi-link** — tempel banyak link sekaligus (satu per baris),
   ZaveDown selesaikan semuanya lalu masukkan ke antrian otomatis (kualitas
   terbaik non-watermark). Link dobel dan link yang sudah pernah diunduh

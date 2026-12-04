@@ -221,57 +221,147 @@ class FileDownloader {
     void Function(DownloadProgress)? onProgress,
     bool Function()? shouldCancel,
   }) async {
-    final request = http.Request('GET', Uri.parse(url));
-    request.headers
-      ..addAll(browserHeaders(extra: {'Accept': '*/*'}))
-      ..addAll(headers ?? const {});
-    final response = await httpClient.send(request).timeout(const Duration(seconds: 30));
-    if (response.statusCode < 200 || response.statusCode >= 300) {
-      throw HttpError('Server balas ${response.statusCode}', response.statusCode);
-    }
-
-    final total = response.contentLength ?? 0;
-    final sink = file.openWrite();
-    var received = 0;
+    final part = File('${file.path}.part');
+    Object? lastError;
     var canceled = false;
-    // Speed meter: chunks arrive in bursts, so average over ~300 ms windows and
-    // smooth the result — the number should read like a connection speed, not
-    // like a per-chunk jitter.
-    final clock = Stopwatch()..start();
-    var speed = 0;
-    var lastBytes = 0;
-    var lastMs = 0;
-    try {
-      await for (final chunk in response.stream) {
-        if (shouldCancel?.call() ?? false) {
-          canceled = true;
-          break;
-        }
-        sink.add(chunk);
-        received += chunk.length;
-        final ms = clock.elapsedMilliseconds;
-        if (ms - lastMs >= 300) {
-          final dt = ms - lastMs;
-          if (dt > 0) {
-            final instant = ((received - lastBytes) * 1000 / dt).round();
-            speed = speed == 0 ? instant : (speed * 0.6 + instant * 0.4).round();
-          }
-          lastBytes = received;
-          lastMs = ms;
-        }
-        onProgress?.call(DownloadProgress(received, total, speed: speed));
+
+    for (var attempt = 0; attempt < _maxAttempts; attempt++) {
+      var offset = 0;
+      try {
+        if (await part.exists()) offset = await part.length();
+      } catch (_) {
+        offset = 0;
       }
-      await sink.flush();
-    } finally {
-      await sink.close();
+
+      final request = http.Request('GET', Uri.parse(url));
+      request.headers
+        ..addAll(browserHeaders(extra: {'Accept': '*/*'}))
+        ..addAll(headers ?? const {});
+      // Lanjutkan dari byte terakhir yang sudah tersimpan.
+      if (offset > 0) request.headers['Range'] = 'bytes=$offset-';
+
+      final http.StreamedResponse response;
+      try {
+        response = await httpClient
+            .send(request)
+            .timeout(const Duration(seconds: 30));
+      } catch (e) {
+        lastError = e;
+        if (shouldCancel?.call() ?? false) return;
+        if (attempt + 1 < _maxAttempts) {
+          await Future<void>.delayed(Duration(milliseconds: 400 * (attempt + 1)));
+          continue;
+        }
+        rethrow;
+      }
+
+      // 416: file .part sudah sepanjang file asli — selesai.
+      if (response.statusCode == 416) {
+        try {
+          await part.rename(file.path);
+        } catch (_) {}
+        return;
+      }
+      if (response.statusCode != 200 && response.statusCode != 206) {
+        throw HttpError('Server balas ${response.statusCode}', response.statusCode);
+      }
+
+      // Server yang mengabaikan Range membalas 200: mulai dari nol.
+      final append = response.statusCode == 206 && offset > 0;
+      if (!append) offset = 0;
+      final total = (response.contentLength ?? 0) + offset;
+
+      final sink = part.openWrite(mode: append ? FileMode.append : FileMode.write);
+      var received = offset;
+      var failed = false;
+      final clock = Stopwatch()..start();
+      var speed = 0;
+      var lastBytes = offset;
+      var lastMs = 0;
+      try {
+        await for (final chunk in response.stream.timeout(const Duration(seconds: 60))) {
+          if (shouldCancel?.call() ?? false) {
+            canceled = true;
+            break;
+          }
+          sink.add(chunk);
+          received += chunk.length;
+          final ms = clock.elapsedMilliseconds;
+          if (ms - lastMs >= 300) {
+            final dt = ms - lastMs;
+            if (dt > 0) {
+              final instant = ((received - lastBytes) * 1000 / dt).round();
+              speed = speed == 0 ? instant : (speed * 0.6 + instant * 0.4).round();
+            }
+            lastBytes = received;
+            lastMs = ms;
+          }
+          onProgress?.call(DownloadProgress(received, total, speed: speed));
+        }
+        await sink.flush();
+      } catch (e) {
+        // Koneksi putus di tengah: simpan .part, coba lagi dari offset.
+        failed = true;
+        lastError = e;
+      } finally {
+        await sink.close();
+      }
+
+      if (canceled) {
+        await _quietDelete(part);
+        return;
+      }
+      if (!failed && total > 0 && received < total) {
+        // Stream selesai tapi byte kurang (server memutus tanpa error).
+        failed = true;
+      }
+      if (!failed) {
+        try {
+          if (await file.exists()) await file.delete();
+          await part.rename(file.path);
+        } catch (_) {
+          // Rename bisa gagal lintas filesystem; salin sebagai cadangan.
+          await part.copy(file.path);
+          await _quietDelete(part);
+        }
+        if (received == 0) {
+          await _quietDelete(file);
+          throw HttpError('File kosong — sumber menolak unduhan');
+        }
+        return;
+      }
+
+      // Masih ada jatah percobaan? Lanjut dari .part yang tersisa.
+      if (attempt + 1 >= _maxAttempts) break;
+      await Future<void>.delayed(Duration(milliseconds: 400 * (attempt + 1)));
     }
 
-    if (canceled) return;
-    if (received == 0) {
-      await _quietDelete(file);
-      throw HttpError('File kosong — sumber menolak unduhan');
+    if (lastError != null) {
+      throw lastError is Exception
+          ? lastError
+          : HttpError('Unduhan terputus: $lastError');
     }
+    throw HttpError('Unduhan gagal');
   }
+
+  /// Dipakai tes untuk mengunduh ke path tertentu tanpa lewat folder publik.
+  @visibleForTesting
+  Future<void> fetchTo(
+    String url,
+    File target, {
+    Map<String, String>? headers,
+    void Function(DownloadProgress)? onProgress,
+    bool Function()? shouldCancel,
+  }) =>
+      _fetch(
+        url,
+        target,
+        headers: headers,
+        onProgress: onProgress,
+        shouldCancel: shouldCancel,
+      );
+
+  static const _maxAttempts = 3;
 
   Future<void> _quietDelete(File file) async {
     try {

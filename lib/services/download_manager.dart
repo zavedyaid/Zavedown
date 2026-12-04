@@ -150,6 +150,7 @@ class DownloadManager extends ChangeNotifier {
   final List<DownloadTask> _tasks = [];
   int _seq = 0;
   bool _running = false;
+  bool _paused = false;
   Timer? _wake;
   bool _restored = false;
 
@@ -251,6 +252,23 @@ class DownloadManager extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Jeda antrian: tugas yang sedang jalan diselesaikan, yang berikutnya tidak
+  /// dimulai sampai [resumeAll].
+  bool get isPaused => _paused;
+
+  void pauseAll() {
+    if (_paused) return;
+    _paused = true;
+    notifyListeners();
+  }
+
+  void resumeAll() {
+    if (!_paused) return;
+    _paused = false;
+    notifyListeners();
+    _pump();
+  }
+
   DownloadTask? _byId(String id) {
     for (final t in _tasks) {
       if (t.id == id) return t;
@@ -286,6 +304,7 @@ class DownloadManager extends ChangeNotifier {
     _running = true;
     try {
       while (true) {
+        if (_paused) break;
         final task = _oldestQueued();
         if (task == null) break;
         task.status = TaskStatus.downloading;
