@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:open_filex/open_filex.dart';
 
 import '../core/anim.dart';
 import '../core/theme.dart';
@@ -21,12 +22,19 @@ import '../services/updater.dart';
 import '../widgets/howto.dart';
 import '../widgets/permissions.dart';
 import 'about_screen.dart';
+import 'backup_screen.dart';
+import 'bulk_rename_screen.dart';
+import 'compressor_screen.dart';
+import 'converter_screen.dart';
+import 'gallery_cleaner_screen.dart';
 import 'gallery_screen.dart';
+import 'gif_screen.dart';
 import 'hd_screen.dart';
 import 'poster_screen.dart';
 import 'queue_screen.dart';
 import 'result_screen.dart';
 import 'search_screen.dart';
+import 'slide_studio_screen.dart';
 import 'send_to_pc_screen.dart';
 import 'settings_screen.dart';
 import 'status_hd_screen.dart';
@@ -318,6 +326,38 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     )));
   }
 
+  void _openCompressor() => Navigator.of(context)
+      .push(zavRoute(CompressorScreen(history: widget.history)));
+
+  void _openConverter() => Navigator.of(context)
+      .push(zavRoute(ConverterScreen(history: widget.history)));
+
+  void _openGif() =>
+      Navigator.of(context).push(zavRoute(GifScreen(history: widget.history)));
+
+  void _openSlideStudio() => Navigator.of(context)
+      .push(zavRoute(SlideStudioScreen(history: widget.history)));
+
+  void _openCleaner() => Navigator.of(context)
+      .push(zavRoute(GalleryCleanerScreen(history: widget.history)));
+
+  void _openBulkRename() => Navigator.of(context)
+      .push(zavRoute(BulkRenameScreen(history: widget.history)));
+
+  void _openBackup() => Navigator.of(context).push(zavRoute(
+        BackupScreen(config: widget.config, history: widget.history),
+      ));
+
+  Future<void> _openDownloadFolder() async {
+    final dir = await PublicStorage.downloadsDir();
+    if (!mounted) return;
+    if (dir == null) {
+      zavToast(context, 'Izin folder belum aktif — buka Pengaturan');
+      return;
+    }
+    await OpenFilex.open(dir.path);
+  }
+
   /// Link dari share sheet Android — langsung diresolusi tanpa mengetik.
   void _handleSharedText(String raw) {
     final link = raw
@@ -532,6 +572,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                         _hero(dark),
                         const SizedBox(height: 14),
                         _statusBar(dark),
+                        const SizedBox(height: 12),
+                        _queueBanner(dark),
                         const SizedBox(height: 18),
                         ValueListenableBuilder<UpdateInfo?>(
                           valueListenable: updateGate,
@@ -541,6 +583,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                         _inputCard(),
                         const SizedBox(height: 16),
                         _platformMarquee(),
+                        const SizedBox(height: 18),
+                        _libraryStats(dark),
                         const SizedBox(height: 18),
                         _statusHdCard(dark),
                         const SizedBox(height: 10),
@@ -587,6 +631,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                           onTap: _openTools,
                           color: const Color(0xFFE2762D),
                         ),
+                        const SizedBox(height: 24),
+                        _toolsGrid(dark),
                         if (_history.isNotEmpty) ...[
                           const SizedBox(height: 24),
                           _historySection(dark),
@@ -664,6 +710,227 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
           ),
           const SizedBox(width: 8),
           Icon(Icons.chevron_right, size: 20, color: line),
+        ],
+      ),
+    );
+  }
+
+  /// Ringkasan antrian di beranda: kalau ada unduhan jalan, tampilkan judul
+  /// dan progresnya tanpa harus membuka layar Unduhan.
+  Widget _queueBanner(bool dark) {
+    return ListenableBuilder(
+      listenable: widget.manager,
+      builder: (context, _) {
+        final active = widget.manager.tasks.where((t) => t.isActive).toList();
+        if (active.isEmpty) return const SizedBox.shrink();
+        final current = active.firstWhere(
+          (t) => t.status == TaskStatus.downloading,
+          orElse: () => active.first,
+        );
+        final progress = current.progress;
+        final line = dark ? ZavColors.darkInk : ZavColors.ink;
+        return Padding(
+          padding: const EdgeInsets.only(bottom: 16),
+          child: NeoCard(
+            padding: const EdgeInsets.all(12),
+            onTap: _openQueue,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Icon(
+                      widget.manager.isPaused
+                          ? Icons.pause_circle_outline
+                          : Icons.downloading,
+                      size: 16,
+                      color: ZavColors.accent,
+                    ),
+                    const SizedBox(width: 8),
+                    Text(
+                      widget.manager.isPaused
+                          ? 'ANTRIAN DIJEDA'
+                          : '${active.length} UNDUHAN AKTIF',
+                      style: TextStyle(
+                          fontFamily: 'DMMono',
+                          fontSize: 9.5,
+                          letterSpacing: 0.8,
+                          fontWeight: FontWeight.w500,
+                          color: line),
+                    ),
+                    const Spacer(),
+                    const Text('LIHAT',
+                        style: TextStyle(
+                            fontFamily: 'DMMono',
+                            fontSize: 9,
+                            color: ZavColors.accent)),
+                  ],
+                ),
+                const SizedBox(height: 5),
+                Text(current.title,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(fontSize: 11)),
+                if (progress != null) ...[
+                  const SizedBox(height: 6),
+                  LinearProgressIndicator(
+                    value: progress.fraction,
+                    minHeight: 6,
+                    backgroundColor: ZavColors.accent.withValues(alpha: 0.15),
+                    valueColor:
+                        const AlwaysStoppedAnimation(ZavColors.accent),
+                  ),
+                  const SizedBox(height: 3),
+                  Text(progress.detailLine,
+                      style: const TextStyle(
+                          fontFamily: 'DMMono', fontSize: 8.5)),
+                ],
+              ],
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  /// Statistik galeri + pintasan folder unduhan.
+  Widget _libraryStats(bool dark) {
+    return ListenableBuilder(
+      listenable: widget.history,
+      builder: (context, _) {
+        final (files, bytes) = widget.history.totals;
+        final favorites =
+            widget.history.records.where((r) => r.favorite).length;
+        final muted = dark ? const Color(0xFFB4B4B8) : ZavColors.mutedFg;
+        Widget stat(String value, String label) => Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(value,
+                    style: TextStyle(
+                        fontFamily: 'Anton',
+                        fontSize: 15,
+                        letterSpacing: 0.3,
+                        color: dark ? ZavColors.darkInk : ZavColors.ink)),
+                Text(label,
+                    style: TextStyle(
+                        fontFamily: 'DMMono',
+                        fontSize: 8,
+                        letterSpacing: 0.6,
+                        color: muted)),
+              ],
+            );
+        return NeoCard(
+          padding: const EdgeInsets.all(12),
+          onTap: _openGallery,
+          child: Row(
+            children: [
+              stat('$files', 'FILE'),
+              const SizedBox(width: 18),
+              stat(formatBytes(bytes), 'UKURAN'),
+              const SizedBox(width: 18),
+              stat('$favorites', 'FAVORIT'),
+              const Spacer(),
+              GestureDetector(
+                onTap: _openDownloadFolder,
+                child: const Icon(Icons.folder_open_outlined,
+                    size: 20, color: ZavColors.accent),
+              ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+
+  /// Pintu masuk alat-alat kecil (bukan Status HD / Perkakas).
+  Widget _toolsGrid(bool dark) {
+    final line = dark ? ZavColors.darkInk : ZavColors.ink;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          children: [
+            Text('ALAT LAIN',
+                style: TextStyle(
+                    fontFamily: 'Anton',
+                    fontSize: 15,
+                    letterSpacing: 0.5,
+                    color: line)),
+            const Spacer(),
+            Text('7 ALAT',
+                style: TextStyle(
+                    fontFamily: 'DMMono',
+                    fontSize: 9,
+                    color: dark
+                        ? const Color(0xFFB4B4B8)
+                        : ZavColors.mutedFg)),
+          ],
+        ),
+        const SizedBox(height: 10),
+        GridView.count(
+          shrinkWrap: true,
+          physics: const NeverScrollableScrollPhysics(),
+          crossAxisCount: 2,
+          crossAxisSpacing: 10,
+          mainAxisSpacing: 10,
+          childAspectRatio: 1.55,
+          children: [
+            _miniTool(Icons.photo_size_select_large, 'KOMPRES',
+                'Perkecil foto', _openCompressor, const Color(0xFF8E5CF7)),
+            _miniTool(Icons.swap_horiz, 'KONVERSI', 'JPG ↔ PNG', _openConverter,
+                const Color(0xFF2F6BFF)),
+            _miniTool(Icons.gif_box_outlined, 'GIF', 'Foto → animasi', _openGif,
+                const Color(0xFFD64C7F)),
+            _miniTool(Icons.movie_creation_outlined, 'SLIDE STUDIO',
+                'Foto → MP4', _openSlideStudio, const Color(0xFF2E9E6B)),
+            _miniTool(Icons.cleaning_services_outlined, 'PEMBERSIH',
+                'Duplikat & file hilang', _openCleaner, const Color(0xFFE2762D)),
+            _miniTool(Icons.drive_file_rename_outline, 'GANTI NAMA',
+                'Massal dengan pola', _openBulkRename, const Color(0xFF9A6B3F)),
+            _miniTool(Icons.cloud_upload_outlined, 'BACKUP', 'Setelan & favorit',
+                _openBackup, const Color(0xFF3B8A8A)),
+          ],
+        ),
+      ],
+    );
+  }
+
+  Widget _miniTool(IconData icon, String title, String subtitle,
+      VoidCallback onTap, Color color) {
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    return NeoCard(
+      padding: const EdgeInsets.all(10),
+      onTap: onTap,
+      offset: ZavTheme.shadowBtn,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: [
+          Container(
+            width: 26,
+            height: 26,
+            alignment: Alignment.center,
+            color: color,
+            child: Icon(icon, size: 15, color: Colors.white),
+          ),
+          const SizedBox(height: 7),
+          Text(title,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                  fontFamily: 'Anton',
+                  fontSize: 11.5,
+                  letterSpacing: 0.2,
+                  color: dark ? ZavColors.darkInk : ZavColors.ink)),
+          Text(subtitle,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                  fontFamily: 'DMMono',
+                  fontSize: 8,
+                  color: dark
+                      ? const Color(0xFFB4B4B8)
+                      : ZavColors.mutedFg)),
         ],
       ),
     );
@@ -969,8 +1236,17 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
             keyboardType: TextInputType.multiline,
             style: const TextStyle(fontFamily: 'DMMono', fontSize: 13),
             onChanged: (_) => setState(() {}),
-            decoration: const InputDecoration(
+            decoration: InputDecoration(
               hintText: 'https://... (bisa banyak, 1 per baris)',
+              suffixIcon: _controller.text.isEmpty
+                  ? null
+                  : IconButton(
+                      icon: const Icon(Icons.close, size: 16),
+                      onPressed: () {
+                        _controller.clear();
+                        setState(() {});
+                      },
+                    ),
             ),
           ),
           _detectionLine(),

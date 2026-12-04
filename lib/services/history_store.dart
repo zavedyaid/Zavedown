@@ -66,7 +66,8 @@ class HistoryRecord {
 
   String get fileName => path.split('/').last;
   bool get isAudio => ext == 'mp3' || ext == 'm4a';
-  bool get isImage => const ['jpg', 'jpeg', 'png', 'webp'].contains(ext);
+  bool get isImage =>
+      const ['jpg', 'jpeg', 'png', 'webp', 'gif'].contains(ext);
   bool get isVideo => !isAudio && !isImage;
 
   /// Satu string untuk kotak cari galeri: judul, author, caption, platform.
@@ -192,6 +193,17 @@ class HistoryStore extends ChangeNotifier {
     await _save();
     notifyListeners();
     return target;
+  }
+
+  /// Set bintang favorit secara eksplisit (dipakai restore backup & pilih
+  /// banyak di galeri).
+  Future<void> setFavorite(String path, bool value) async {
+    _load();
+    final i = _records.indexWhere((e) => e.path == path);
+    if (i < 0 || _records[i].favorite == value) return;
+    _records[i] = _records[i].copyWith(favorite: value);
+    await _save();
+    notifyListeners();
   }
 
   /// Bintang favorit. Disimpan per path supaya tetap ada walau app ditutup.

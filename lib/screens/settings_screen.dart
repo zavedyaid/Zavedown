@@ -363,6 +363,38 @@ class _SettingsScreenState extends State<SettingsScreen> {
                               if (context.mounted) zavToast(context, 'Riwayat link dihapus');
                             },
                           ),
+                          const Divider(height: 1),
+                          ListTile(
+                            leading: const Icon(Icons.search_off, color: ZavColors.accent),
+                            title: const Text('Hapus riwayat pencarian',
+                                style: TextStyle(fontSize: 13.5)),
+                            onTap: () async {
+                              await widget.config.clearSearches();
+                              if (context.mounted) {
+                                zavToast(context, 'Riwayat pencarian dihapus');
+                              }
+                            },
+                          ),
+                          const Divider(height: 1),
+                          ListTile(
+                            leading: const Icon(Icons.restart_alt, color: ZavColors.accent),
+                            title: const Text('Reset pengaturan',
+                                style: TextStyle(fontSize: 13.5)),
+                            subtitle: const Text(
+                                'Tema, kualitas, unduhan paralel, clipboard, durasi slide',
+                                style: TextStyle(
+                                    fontFamily: 'DMMono', fontSize: 9.5)),
+                            onTap: () async {
+                              widget.onThemeMode(ThemeMode.system);
+                              await widget.config.setDefaultQuality('auto');
+                              await widget.config.setMaxParallel(1);
+                              await widget.config.setAutoClipboard(true);
+                              await widget.config.setSlideSeconds(2);
+                              if (!context.mounted) return;
+                              setState(() => _seconds = 2);
+                              zavToast(context, 'Pengaturan dikembalikan ke default');
+                            },
+                          ),
                         ],
                       ),
                     ),

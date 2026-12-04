@@ -111,6 +111,20 @@ class _ResultScreenState extends State<ResultScreen> {
     zavToast(context, '${widget.result.downloads.length} link disalin');
   }
 
+  void _copyTitle() {
+    Clipboard.setData(ClipboardData(text: widget.result.title));
+    zavToast(context, 'Judul disalin');
+  }
+
+  Future<void> _shareSource() async {
+    final url = widget.result.sourceUrl;
+    if (url == null || url.isEmpty) {
+      zavToast(context, 'Link sumber tidak tersedia');
+      return;
+    }
+    await Share.share(url);
+  }
+
   void _download() {
     final option = widget.result.downloads[_selected];
     if (_tasks[_selected]?.isActive ?? false) return;
@@ -757,6 +771,26 @@ class _ResultScreenState extends State<ResultScreen> {
                       letterSpacing: 0.4,
                       color: line)),
             ),
+            GestureDetector(
+              onTap: _copyTitle,
+              child: const Text('JUDUL',
+                  style: TextStyle(
+                      fontFamily: 'DMMono',
+                      fontSize: 9.5,
+                      fontWeight: FontWeight.w500,
+                      color: ZavColors.accent)),
+            ),
+            const SizedBox(width: 12),
+            GestureDetector(
+              onTap: _shareSource,
+              child: const Text('BAGIKAN',
+                  style: TextStyle(
+                      fontFamily: 'DMMono',
+                      fontSize: 9.5,
+                      fontWeight: FontWeight.w500,
+                      color: ZavColors.accent)),
+            ),
+            const SizedBox(width: 12),
             GestureDetector(
               onTap: _copyAllLinks,
               child: const Text('SALIN SEMUA',

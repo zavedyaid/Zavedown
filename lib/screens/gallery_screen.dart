@@ -9,11 +9,13 @@ import 'package:url_launcher/url_launcher.dart';
 import '../core/theme.dart';
 import '../core/ui.dart';
 import '../models/media.dart';
+import '../services/gallery_ops.dart';
 import '../services/history_store.dart';
 import '../services/http_client.dart';
+import '../services/image_ops.dart';
 
 /// Filter cepat di galeri.
-enum _GalleryFilter { all, video, photo, audio, favorite }
+enum _GalleryFilter { all, video, photo, audio, favorite, missing }
 
 /// Urutan tampil.
 enum _GallerySort { newest, oldest, largest, name }
@@ -39,6 +41,9 @@ class _GalleryScreenState extends State<GalleryScreen> {
   /// Filter platform dari chip dinamis (null = semua platform).
   String? _platform;
 
+  /// Grid thumbnail (default) atau daftar baris dengan detail.
+  bool _listMode = false;
+
   HistoryStore get history => widget.history;
 
   @override
@@ -59,6 +64,8 @@ class _GalleryScreenState extends State<GalleryScreen> {
           if (!r.isAudio) return false;
         case _GalleryFilter.favorite:
           if (!r.favorite) return false;
+        case _GalleryFilter.missing:
+          if (fileExists(r.path)) return false;
         case _GalleryFilter.all:
           break;
       }
@@ -109,6 +116,21 @@ class _GalleryScreenState extends State<GalleryScreen> {
     });
   }
 
+  Future<void> _favoriteSelected() async {
+    final paths = _selected.toList();
+    for (final path in paths) {
+      await history.setFavorite(path, true);
+    }
+    if (!mounted) return;
+    zavToast(context, '${paths.length} file difavoritkan');
+  }
+
+  Future<void> _shareList() async {
+    final records = _visible(history.records);
+    if (records.isEmpty) return;
+    await Share.share(exportGallery(records));
+  }
+
   Future<void> _shareSelected() async {
     final files = _selected
         .map((p) => File(p))
@@ -132,6 +154,9 @@ class _GalleryScreenState extends State<GalleryScreen> {
                 actions: [
                   if (_selecting) ...[
                     IconSquare(
+                        icon: Icons.star_border,
+                        onTap: _selected.isEmpty ? null : _favoriteSelected),
+                    IconSquare(
                         icon: Icons.share,
                         onTap: _selected.isEmpty ? null : _shareSelected),
                     IconSquare(
@@ -143,10 +168,17 @@ class _GalleryScreenState extends State<GalleryScreen> {
                               _selected.clear();
                               _selecting = false;
                             })),
-                  ] else
+                  ] else ...[
+                    IconSquare(
+                        icon: _listMode ? Icons.grid_view : Icons.view_list,
+                        onTap: () => setState(() => _listMode = !_listMode)),
+                    IconSquare(
+                        icon: Icons.ios_share,
+                        onTap: () => _shareList()),
                     IconSquare(
                         icon: Icons.close,
                         onTap: () => Navigator.of(context).pop()),
+                  ],
                 ],
               ),
               Expanded(
@@ -217,6 +249,8 @@ class _GalleryScreenState extends State<GalleryScreen> {
                                           : ZavColors.mutedFg)),
                             ),
                           )
+                        else if (_listMode)
+                          for (final r in records) _listTile(context, r)
                         else if (_sort == _GallerySort.newest ||
                             _sort == _GallerySort.oldest)
                           ..._grouped(context, records)
@@ -270,6 +304,7 @@ class _GalleryScreenState extends State<GalleryScreen> {
       (_GalleryFilter.photo, 'Foto'),
       (_GalleryFilter.audio, 'Audio'),
       (_GalleryFilter.favorite, 'Favorit'),
+      (_GalleryFilter.missing, 'Hilang'),
     ];
     return SingleChildScrollView(
       scrollDirection: Axis.horizontal,
@@ -595,6 +630,65 @@ class _GalleryScreenState extends State<GalleryScreen> {
     );
   }
 
+  /// Baris daftar (mode list): thumbnail kecil + judul + detail.
+  Widget _listTile(BuildContext context, HistoryRecord record) {
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    final selected = _selected.contains(record.path);
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 8),
+      child: NeoCard(
+        padding: const EdgeInsets.all(8),
+        borderColor: selected ? ZavColors.accent : null,
+        onTap: () => _selecting ? _toggleSelect(record.path) : _open(context, record),
+        child: Row(
+          children: [
+            SizedBox(
+              width: 54,
+              height: 54,
+              child: _thumb(record, dark),
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(record.title,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                          fontSize: 11.5, fontWeight: FontWeight.w700)),
+                  Text(
+                      '${record.sizeLabel} · ${record.platform}'
+                      '${record.quality == null ? '' : ' · ${record.quality}'}',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                          fontFamily: 'DMMono',
+                          fontSize: 9,
+                          color: dark
+                              ? const Color(0xFFB4B4B8)
+                              : ZavColors.mutedFg)),
+                ],
+              ),
+            ),
+            if (_selecting)
+              Icon(selected ? Icons.check_circle : Icons.radio_button_unchecked,
+                  size: 18,
+                  color: selected ? ZavColors.accent : ZavColors.mutedFg)
+            else
+              Text(record.ext.toUpperCase(),
+                  style: TextStyle(
+                      fontFamily: 'DMMono',
+                      fontSize: 9,
+                      color: dark
+                          ? const Color(0xFFB4B4B8)
+                          : ZavColors.mutedFg)),
+          ],
+        ),
+      ),
+    );
+  }
+
   Widget _thumb(HistoryRecord record, bool dark) {
     final fallback = Container(
       color: dark ? ZavColors.darkMuted : ZavColors.muted,
@@ -648,6 +742,11 @@ class _GalleryScreenState extends State<GalleryScreen> {
               const SizedBox(height: 4),
               Text('${record.fileName} · ${record.sizeLabel}',
                   style: const TextStyle(fontFamily: 'DMMono', fontSize: 10.5)),
+              if (record.isImage)
+                Padding(
+                  padding: const EdgeInsets.only(top: 3),
+                  child: _ResolutionText(path: record.path),
+                ),
               if (record.caption != null && record.caption != record.title) ...[
                 const SizedBox(height: 8),
                 Text(record.caption!,
@@ -805,5 +904,36 @@ class _GalleryScreenState extends State<GalleryScreen> {
         newPath == null
             ? 'Gagal mengganti nama'
             : 'Disimpan: ${newPath.split('/').last}');
+  }
+}
+
+
+/// Resolusi foto dimuat sekali saat sheet dibuka (decode header) supaya sheet
+/// tetap ringan.
+class _ResolutionText extends StatefulWidget {
+  const _ResolutionText({required this.path});
+  final String path;
+
+  @override
+  State<_ResolutionText> createState() => _ResolutionTextState();
+}
+
+class _ResolutionTextState extends State<_ResolutionText> {
+  late final Future<(int, int)?> _future = ImageOps.dimensions(File(widget.path));
+
+  @override
+  Widget build(BuildContext context) {
+    return FutureBuilder<(int, int)?>(
+      future: _future,
+      builder: (context, snap) {
+        final dims = snap.data;
+        if (dims == null) return const SizedBox.shrink();
+        return Text('Resolusi ${dims.$1}×${dims.$2} px',
+            style: const TextStyle(
+                fontFamily: 'DMMono',
+                fontSize: 9.5,
+                color: ZavColors.mutedFg));
+      },
+    );
   }
 }

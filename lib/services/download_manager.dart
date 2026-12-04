@@ -273,6 +273,19 @@ class DownloadManager extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Batalkan semua task yang belum mulai (yang sedang jalan tidak disentuh).
+  void cancelQueued() {
+    var changed = false;
+    for (final t in _tasks) {
+      if (t.status != TaskStatus.queued) continue;
+      t.status = TaskStatus.canceled;
+      changed = true;
+    }
+    if (!changed) return;
+    _persist();
+    notifyListeners();
+  }
+
   /// Buang hanya task yang gagal/dibatalkan; yang selesai tetap di daftar.
   void clearFailed() {
     _tasks.removeWhere(

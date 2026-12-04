@@ -9,11 +9,31 @@ import '../core/ui.dart';
 import '../services/download_manager.dart';
 import '../services/link_tools.dart';
 
+enum _QueueFilter { all, active, done, failed }
+
 /// Live view of the download queue — active tasks with progress, finished ones
 /// with open / share / retry, and cancel for anything still running.
-class QueueScreen extends StatelessWidget {
+class QueueScreen extends StatefulWidget {
   const QueueScreen({super.key, required this.manager});
   final DownloadManager manager;
+
+  @override
+  State<QueueScreen> createState() => _QueueScreenState();
+}
+
+class _QueueScreenState extends State<QueueScreen> {
+  DownloadManager get manager => widget.manager;
+  _QueueFilter _filter = _QueueFilter.all;
+
+  List<DownloadTask> _visible(List<DownloadTask> tasks) => switch (_filter) {
+        _QueueFilter.all => tasks,
+        _QueueFilter.active => tasks.where((t) => t.isActive).toList(),
+        _QueueFilter.done => tasks.where((t) => t.status == TaskStatus.done).toList(),
+        _QueueFilter.failed => tasks
+            .where((t) =>
+                t.status == TaskStatus.error || t.status == TaskStatus.canceled)
+            .toList(),
+      };
 
   @override
   Widget build(BuildContext context) {
@@ -33,13 +53,28 @@ class QueueScreen extends StatelessWidget {
                 child: ListenableBuilder(
                   listenable: manager,
                   builder: (context, _) {
-                    final tasks = manager.tasks;
-                    if (tasks.isEmpty) return _empty(dark);
+                    final tasks = _visible(manager.tasks);
+                    if (manager.tasks.isEmpty) return _empty(dark);
                     return ListView(
                       padding: const EdgeInsets.fromLTRB(16, 20, 16, 40),
                       children: [
                         _summary(dark),
+                        const SizedBox(height: 10),
+                        _filters(dark),
                         const SizedBox(height: 14),
+                        if (tasks.isEmpty)
+                          Padding(
+                            padding: const EdgeInsets.symmetric(vertical: 24),
+                            child: Center(
+                              child: Text('Tidak ada task di filter ini',
+                                  style: TextStyle(
+                                      fontFamily: 'DMMono',
+                                      fontSize: 10.5,
+                                      color: dark
+                                          ? const Color(0xFFB4B4B8)
+                                          : ZavColors.mutedFg)),
+                            ),
+                          ),
                         for (final task in tasks)
                           Padding(
                             padding: const EdgeInsets.only(bottom: 12),
@@ -65,6 +100,17 @@ class QueueScreen extends StatelessWidget {
     final canceled = manager.canceledCount;
     final known = manager.knownBytes;
     final line = dark ? ZavColors.darkInk : ZavColors.ink;
+    var remaining = 0;
+    var speed = 0;
+    for (final t in manager.tasks) {
+      if (t.status != TaskStatus.downloading) continue;
+      final p = t.progress;
+      if (p == null) continue;
+      final left = p.total - p.received;
+      if (left > 0) remaining += left;
+      if (p.speed > 0) speed += p.speed;
+    }
+    final eta = speed > 0 && remaining > 0 ? '±${(remaining / speed).ceil()} dtk' : null;
     const action = TextStyle(
         fontFamily: 'DMMono',
         fontSize: 10.5,
@@ -90,6 +136,7 @@ class QueueScreen extends StatelessWidget {
                 '$queued antri',
                 if (done > 0) '$done selesai',
                 if (failed > 0) '$failed gagal',
+                if (eta != null) 'sisa $eta',
                 if (known > 0) '±${humanBytes(known)}',
               ].join(' · '),
               style: TextStyle(
@@ -115,6 +162,11 @@ class QueueScreen extends StatelessWidget {
                   onTap: manager.retryAllFailed,
                   child: Text('ULANGI GAGAL ($failed)', style: action),
                 ),
+              if (queued > 0)
+                GestureDetector(
+                  onTap: manager.cancelQueued,
+                  child: Text('BATALKAN ANTRI ($queued)', style: action),
+                ),
               if (failed > 0 || canceled > 0)
                 GestureDetector(
                   onTap: manager.clearFailed,
@@ -132,6 +184,57 @@ class QueueScreen extends StatelessWidget {
         ],
       ],
     );
+  }
+
+  /// Filter cepat: semua / aktif / selesai / gagal.
+  Widget _filters(bool dark) {
+    final items = <(_QueueFilter, String, int)>[
+      (_QueueFilter.all, 'Semua', manager.tasks.length),
+      (_QueueFilter.active, 'Aktif', manager.activeCount),
+      (_QueueFilter.done, 'Selesai', manager.doneCount),
+      (_QueueFilter.failed, 'Gagal', manager.failedCount + manager.canceledCount),
+    ];
+    return SingleChildScrollView(
+      scrollDirection: Axis.horizontal,
+      child: Row(
+        children: [
+          for (final (value, label, count) in items) ...[
+            GestureDetector(
+              onTap: () => setState(() => _filter = value),
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
+                decoration: BoxDecoration(
+                  color: _filter == value
+                      ? ZavColors.accent
+                      : Colors.transparent,
+                  border: Border.all(
+                      color: _filter == value
+                          ? ZavColors.accent
+                          : (dark ? ZavColors.darkInk : ZavColors.ink),
+                      width: 1.5),
+                ),
+                child: Text('$label · $count',
+                    style: TextStyle(
+                        fontFamily: 'DMMono',
+                        fontSize: 9.5,
+                        fontWeight: FontWeight.w500,
+                        color: _filter == value ? Colors.white : null)),
+              ),
+            ),
+            const SizedBox(width: 6),
+          ],
+        ],
+      ),
+    );
+  }
+
+  /// "12 mnt lagi" / "2 jam lagi" untuk task terjadwal.
+  String _countdown(DateTime at) {
+    final diff = at.difference(DateTime.now());
+    if (diff.isNegative) return 'sebentar';
+    if (diff.inMinutes < 1) return '${diff.inSeconds} dtk lagi';
+    if (diff.inMinutes < 60) return '${diff.inMinutes} mnt lagi';
+    return '${diff.inHours} jam lagi';
   }
 
   Widget _empty(bool dark) {
@@ -159,11 +262,14 @@ class QueueScreen extends StatelessWidget {
             ? Icons.image_outlined
             : Icons.videocam_outlined;
 
+    final at = task.scheduledAt;
+    final countdown = at == null ? '' : _countdown(at);
     final (String label, Color color) = task.isScheduled
         ? (
             'DIJADWALKAN '
-                '${task.scheduledAt!.hour.toString().padLeft(2, '0')}:'
-                '${task.scheduledAt!.minute.toString().padLeft(2, '0')}',
+                '${at!.hour.toString().padLeft(2, '0')}:'
+                '${at.minute.toString().padLeft(2, '0')}'
+                '${countdown.isEmpty ? '' : ' · $countdown'}',
             ZavColors.accent
           )
         : switch (task.status) {

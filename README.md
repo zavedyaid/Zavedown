@@ -108,6 +108,26 @@ Digenerate oleh `tool/gen_icon.py`.
   bersihkan tautan dari parameter pelacak (`utm_*`, `fbclid`, `igshid`, `si`),
   estimasi ukuran dari durasi + bitrate, preview nama file yang aman, dan
   ringkasan galeri per platform. Semua jalan di HP.
+- **Alat gambar** — **Kompres** (kualitas + sisi terpanjang), **Konversi**
+  JPG↔PNG, **GIF** dari foto galeri (urutan pilih = frame, jeda diatur), dan
+  **Slide Studio** yang merender foto jadi MP4 lewat encoder HP.
+- **Pembersih galeri** — temukan file yang sudah hilang, salinan ganda
+  (ukuran + nama sama), dan file besar; hapus sekaligus dengan ringkasan
+  ukuran yang bisa dibebaskan.
+- **Ganti nama massal** — pola `{n}`, `{n:3}`, `{name}`, `{date}`, `{ext}`
+  dengan pratinjau sebelum dijalankan; ekstensi asli dijaga.
+- **Backup** — setelan, kata kunci pencarian, dan bintang favorit diekspor
+  sebagai JSON ke clipboard, lalu bisa dipulihkan di HP lain.
+- **Galeri** — mode daftar (bukan cuma grid), filter **file hilang**, favorit
+  massal untuk file terpilih, bagikan daftar galeri sebagai teks, dan resolusi
+  foto tampil di detail.
+- **Antrian** — filter Semua/Aktif/Selesai/Gagal, perkiraan sisa waktu (ETA),
+  batalkan semua yang masih antri, dan hitung mundur untuk task terjadwal.
+- **Beranda** — banner progres unduhan aktif, kartu statistik galeri +
+  pintasan folder, grid 7 alat, dan tombol bersihkan kolom link.
+- **Hasil** — salin judul dan bagikan link sumber langsung dari layar hasil.
+- **Pengaturan** — reset semua preferensi ke default dan hapus riwayat
+  pencarian terpisah dari riwayat link.
 - **Pengaturan unduhan** — deteksi link clipboard bisa dimatikan, kualitas
   awal dipilih, dan unduhan paralel 1–3 (default 1).
 - **Cek sistem** — satu layar mengetes mirror, manifes update, pencarian
