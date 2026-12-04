@@ -148,7 +148,8 @@ class PosterAdjust {
 }
 
 /// Poster jadi: foto + 4 kartu pemutar musik 3D, plus (opsional) karakter yang
-/// menimpa kartu. Widget murni (tanpa I/O) supaya bisa dites.
+/// bisa menimpa kartu — atau sebaliknya, kartunya yang menimpa karakter.
+/// Widget murni (tanpa I/O) supaya bisa dites.
 class PosterComposer extends StatelessWidget {
   const PosterComposer({
     super.key,
@@ -157,12 +158,14 @@ class PosterComposer extends StatelessWidget {
     required this.canvas,
     this.character,
     this.adjusts = const [PosterAdjust(), PosterAdjust(), PosterAdjust(), PosterAdjust()],
+    this.cardsOnTop = false,
     this.darken = 0.10,
   });
 
   final Uint8List photo;
 
-  /// PNG transparan (potongan orang). Kalau ada, kartu digambar DI BELAKANGNYA.
+  /// PNG transparan (potongan orang). Default: kartu digambar DI BELAKANGNYA
+  /// ([cardsOnTop] false); set true kalau kartu mau menimpa karakter.
   final Uint8List? character;
 
   final List<PosterTrack> tracks;
@@ -170,6 +173,10 @@ class PosterComposer extends StatelessWidget {
 
   /// Penyesuaian per kartu (index 0..3).
   final List<PosterAdjust> adjusts;
+
+  /// Urutan tumpuk: false = karakter di depan kartu, true = kartu di depan
+  /// karakter.
+  final bool cardsOnTop;
 
   final double darken;
 
@@ -200,21 +207,24 @@ class PosterComposer extends StatelessWidget {
               Positioned.fill(
                 child: ColoredBox(color: Colors.black.withValues(alpha: darken)),
               ),
-            // Kartu digambar dulu: kalau ada karakter, dia yang menimpa kartu.
+            // Kartu + karakter: urutannya bisa dibalik. Default kartu di
+            // belakang karakter (karakter yang menimpa kartu).
+            if (character != null && !cardsOnTop) _characterLayer(),
             for (var i = 0; i < 4; i++) _card(i, k, w, h),
-            if (character != null)
-              Positioned.fill(
-                child: Image.memory(
-                  character!,
-                  fit: BoxFit.cover,
-                  gaplessPlayback: true,
-                ),
-              ),
+            if (character != null && cardsOnTop) _characterLayer(),
           ],
         ),
       ),
     );
   }
+
+  Widget _characterLayer() => Positioned.fill(
+        child: Image.memory(
+          character!,
+          fit: BoxFit.cover,
+          gaplessPlayback: true,
+        ),
+      );
 
   Widget _card(int i, double k, double w, double h) {
     final pose = posterPoses[i];

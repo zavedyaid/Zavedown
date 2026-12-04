@@ -45,9 +45,12 @@ class _PosterScreenState extends State<PosterScreen> {
   String? _error;
   bool _saving = false;
 
-  // Karakter (potongan orang) — kartu lagu digambar di belakangnya.
+  // Karakter (potongan orang) + urutan tumpuk kartu terhadapnya.
   Uint8List? _character;
   bool _useCharacter = true;
+
+  /// false = kartu lagu di belakang karakter (default), true = di depan.
+  bool _cardsOnTop = false;
   bool _cutting = false;
 
   // Atur posisi kartu: X, Y, Z (zoom) + kemiringan per sumbu.
@@ -388,6 +391,7 @@ class _PosterScreenState extends State<PosterScreen> {
                         tracks: _tracks,
                         character: _useCharacter ? _character : null,
                         adjusts: _adjusts,
+                        cardsOnTop: _cardsOnTop,
                       ),
                       const SizedBox(height: 12),
                       Row(
@@ -497,6 +501,21 @@ class _PosterScreenState extends State<PosterScreen> {
           ),
         );
 
+    Widget toggle(String label, bool value, ValueChanged<bool> onChanged) => Row(
+          children: [
+            Expanded(
+              child: Text(label,
+                  style: TextStyle(
+                      fontFamily: 'DMMono', fontSize: 10.5, color: line)),
+            ),
+            Switch(
+              value: value,
+              activeThumbColor: ZavColors.accent,
+              onChanged: onChanged,
+            ),
+          ],
+        );
+
     return NeoCard(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -510,7 +529,8 @@ class _PosterScreenState extends State<PosterScreen> {
           const SizedBox(height: 4),
           Text(
             'Pilih kartu, lalu geser di sumbu X / Y / Z (zoom) dan miringkan. '
-            'Kartu selalu di belakang karakter.',
+            'Default kartu lagu di belakang karakter; aktifkan "Kartu lagu di '
+            'depan karakter" kalau mau kartunya menimpa badan.',
             style: TextStyle(
                 fontFamily: 'DMMono', fontSize: 10, height: 1.5, color: sub),
           ),
@@ -532,22 +552,12 @@ class _PosterScreenState extends State<PosterScreen> {
             ],
           ),
           const SizedBox(height: 10),
-          if (_character != null)
-            Row(
-              children: [
-                Expanded(
-                  child: Text('Karakter di depan kartu',
-                      style: TextStyle(
-                          fontFamily: 'DMMono', fontSize: 10.5, color: line)),
-                ),
-                Switch(
-                  value: _useCharacter,
-                  activeThumbColor: ZavColors.accent,
-                  onChanged: (v) => setState(() => _useCharacter = v),
-                ),
-              ],
-            )
-          else if (_cutting)
+          if (_character != null) ...[
+            toggle('Pakai karakter', _useCharacter,
+                (v) => setState(() => _useCharacter = v)),
+            toggle('Kartu lagu di depan karakter', _cardsOnTop,
+                (v) => setState(() => _cardsOnTop = v)),
+          ] else if (_cutting)
             Text('Memotong karakter dari foto…',
                 style: TextStyle(
                     fontFamily: 'DMMono', fontSize: 10, color: sub))
@@ -604,6 +614,7 @@ class _Preview extends StatelessWidget {
     required this.tracks,
     this.character,
     this.adjusts = const [],
+    this.cardsOnTop = false,
   });
 
   final GlobalKey shotKey;
@@ -612,6 +623,7 @@ class _Preview extends StatelessWidget {
   final List<PosterTrack> tracks;
   final Uint8List? character;
   final List<PosterAdjust> adjusts;
+  final bool cardsOnTop;
 
   @override
   Widget build(BuildContext context) {
@@ -637,6 +649,7 @@ class _Preview extends StatelessWidget {
                   tracks: tracks,
                   canvas: canvas,
                   character: character,
+                  cardsOnTop: cardsOnTop,
                   adjusts: adjusts.isEmpty
                       ? const [
                           PosterAdjust(),
