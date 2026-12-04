@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="shortcut_paste_short">Tempel</string>
+    <string name="shortcut_paste_long">Tempel link &amp; unduh</string>
+    <string name="shortcut_search_short">Cari</string>
+    <string name="shortcut_search_long">Cari video / foto / audio</string>
+    <string name="shortcut_queue_short">Antrian</string>
+    <string name="shortcut_queue_long">Buka antrian unduhan</string>
+</resources>

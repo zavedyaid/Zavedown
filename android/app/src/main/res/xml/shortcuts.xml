@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Shortcut long-press ikon ZaveDown. Aksi dikirim sebagai intent action
+     "id.zavedya.zavedown.SHORTCUT.<id>" lalu dibaca MainActivity. -->
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:shortcutId="paste"
+        android:enabled="true"
+        android:icon="@mipmap/ic_launcher"
+        android:shortcutShortLabel="@string/shortcut_paste_short"
+        android:shortcutLongLabel="@string/shortcut_paste_long">
+        <intent
+            android:action="id.zavedya.zavedown.SHORTCUT.paste"
+            android:targetPackage="id.zavedya.zavedown"
+            android:targetClass="id.zavedya.zavedown.MainActivity" />
+        <categories android:name="android.shortcut.conversation" />
+    </shortcut>
+    <shortcut
+        android:shortcutId="search"
+        android:enabled="true"
+        android:icon="@mipmap/ic_launcher"
+        android:shortcutShortLabel="@string/shortcut_search_short"
+        android:shortcutLongLabel="@string/shortcut_search_long">
+        <intent
+            android:action="id.zavedya.zavedown.SHORTCUT.search"
+            android:targetPackage="id.zavedya.zavedown"
+            android:targetClass="id.zavedya.zavedown.MainActivity" />
+    </shortcut>
+    <shortcut
+        android:shortcutId="queue"
+        android:enabled="true"
+        android:icon="@mipmap/ic_launcher"
+        android:shortcutShortLabel="@string/shortcut_queue_short"
+        android:shortcutLongLabel="@string/shortcut_queue_long">
+        <intent
+            android:action="id.zavedya.zavedown.SHORTCUT.queue"
+            android:targetPackage="id.zavedya.zavedown"
+            android:targetClass="id.zavedya.zavedown.MainActivity" />
+    </shortcut>
+</shortcuts>

@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -9,8 +11,10 @@ import '../services/config.dart';
 import '../services/download_manager.dart';
 import '../services/engine.dart';
 import '../services/history_store.dart';
+import '../services/http_client.dart';
 import '../services/platform.dart';
 import '../services/providers/provider.dart';
+import '../services/share_intake.dart';
 import '../services/storage.dart';
 import '../services/updater.dart';
 import '../widgets/howto.dart';
@@ -22,6 +26,7 @@ import 'poster_screen.dart';
 import 'queue_screen.dart';
 import 'result_screen.dart';
 import 'search_screen.dart';
+import 'send_to_pc_screen.dart';
 import 'settings_screen.dart';
 import 'status_hd_screen.dart';
 import 'update_screen.dart';
@@ -57,6 +62,10 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   /// A link sitting in the clipboard that the user hasn't pasted yet.
   String? _clipUrl;
 
+  /// Status mirror (dicek dari /healthz). null = belum tahu.
+  bool? _serverOk;
+  String? _serverVersion;
+
   /// Hasil cek izin simpan terakhir (dipakai waktu app resume dari Settings).
   bool _storageGranted = false;
 
@@ -85,6 +94,14 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     super.initState();
     _history = widget.config.history;
     WidgetsBinding.instance.addObserver(this);
+    ShareIntake.listen(onText: _handleSharedText, onShortcut: _handleShortcut);
+    ShareIntake.take().then((pending) {
+      if (!mounted) return;
+      final text = pending.text;
+      if (text != null && text.trim().isNotEmpty) _handleSharedText(text);
+      final shortcut = pending.shortcut;
+      if (shortcut != null) _handleShortcut(shortcut);
+    });
     WidgetsBinding.instance.addPostFrameCallback((_) async {
       if (!mounted) return;
       // Izin simpan diminta DI AWAL (bukan pas mau unduh): Android 11+ membuka
@@ -109,6 +126,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       }
       if (!mounted) return;
       _checkClipboard();
+      _checkServer();
     });
   }
 
@@ -118,6 +136,29 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     _checkStorageOnResume();
     _checkClipboard();
     _checkUpdateOnResume();
+    _checkServer();
+  }
+
+  /// Status nyata dari mirror — dulu tulisan "SYSTEM STATUS: ACTIVE" statis,
+  /// padahal server bisa saja sedang mati.
+  Future<void> _checkServer() async {
+    try {
+      final res = await getUrl('$kZavedownWeb/healthz',
+          timeout: const Duration(seconds: 8));
+      String? version;
+      if (res.statusCode == 200) {
+        try {
+          version = (jsonDecode(res.body) as Map)['version']?.toString();
+        } catch (_) {}
+      }
+      if (!mounted) return;
+      setState(() {
+        _serverOk = res.statusCode == 200;
+        _serverVersion = version;
+      });
+    } catch (_) {
+      if (mounted) setState(() => _serverOk = false);
+    }
   }
 
   /// User habis balik dari layar izin Android 11+ — kalau sudah diizinkan,
@@ -210,21 +251,69 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     Navigator.of(context).push(zavRoute(const HdScreen()));
   }
 
+  void _openSendToPc() {
+    Navigator.of(context).push(zavRoute(SendToPcScreen(history: widget.history)));
+  }
+
   void _openAbout() {
     Navigator.of(context).push(zavRoute(const AboutScreen()));
   }
 
+  /// Link dari share sheet Android — langsung diresolusi tanpa mengetik.
+  void _handleSharedText(String raw) {
+    final link = raw
+        .split(RegExp(r'\s+'))
+        .firstWhere(looksLikeUrl, orElse: () => '');
+    if (link.isEmpty) {
+      if (mounted) zavToast(context, 'Teks yang dibagikan bukan link');
+      return;
+    }
+    _controller.text = link;
+    _submit(link);
+  }
+
+  /// Shortcut long-press ikon.
+  void _handleShortcut(String id) {
+    if (id == 'search') {
+      _openSearch();
+      return;
+    }
+    if (id == 'queue') {
+      _openQueue();
+      return;
+    }
+    if (id == 'paste') {
+      Clipboard.getData('text/plain').then((data) {
+        final text = data?.text ?? '';
+        if (!mounted) return;
+        if (text.trim().isEmpty) {
+          zavToast(context, 'Clipboard kosong — salin link dulu');
+          return;
+        }
+        _handleSharedText(text);
+      });
+    }
+  }
+
   Future<void> _submit([String? preset]) async {
     final raw = (preset ?? _controller.text).trim();
-    final links = raw.split(RegExp(r'\s+')).where(looksLikeUrl).toList();
+    final found = raw.split(RegExp(r'\s+')).where(looksLikeUrl).toList();
+    // Dedupe dulu: satu link dobel di daftar tempel tidak boleh masuk antrian
+    // dua kali, dan urutan yang diketik tetap dipertahankan.
+    final seen = <String>{};
+    final links = <String>[];
+    for (final link in found) {
+      if (seen.add(link)) links.add(link);
+    }
     if (links.isEmpty) {
       zavToast(context, 'Tempel link yang valid dulu');
       return;
     }
-    FocusScope.of(context).unfocus();
     if (links.length == 1) {
+      FocusScope.of(context).unfocus();
       await _submitSingle(links.first);
     } else {
+      FocusScope.of(context).unfocus();
       await _submitBatch(links);
     }
   }
@@ -238,12 +327,16 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     try {
       final result = await widget.engine.resolve(url);
       await widget.config.addHistory(url);
+      final duplicate = widget.history.hasSource(result.sourceUrl ?? url);
       if (!mounted) return;
       setState(() {
         _busy = false;
         _history = widget.config.history;
         _status = '';
       });
+      if (duplicate) {
+        zavToast(context, 'Link ini sudah pernah diunduh — cek Galeri');
+      }
       await Navigator.of(context).push(zavRoute(ResultScreen(
         result: result,
         config: widget.config,
@@ -268,9 +361,14 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
 
     var ok = 0;
     var failed = 0;
+    var skipped = 0;
     for (var i = 0; i < links.length; i++) {
       if (!mounted) return;
       setState(() => _status = 'Menyelesaikan ${i + 1}/${links.length}…');
+      if (widget.history.hasSource(links[i])) {
+        skipped++;
+        continue;
+      }
       try {
         final result = await widget.engine.resolve(links[i]);
         widget.manager.enqueue(result, bestOption(result));
@@ -286,7 +384,12 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       _status = '';
       _history = widget.config.history;
     });
-    zavToast(context, '$ok link masuk antrian${failed > 0 ? ', $failed gagal' : ''}');
+    final parts = <String>[
+      '$ok link masuk antrian',
+      if (skipped > 0) '$skipped sudah ada',
+      if (failed > 0) '$failed gagal',
+    ];
+    zavToast(context, parts.join(', '));
     _openQueue();
   }
 
@@ -348,6 +451,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                             await Navigator.of(context).push(zavRoute(
                               SettingsScreen(
                                 config: widget.config,
+                                history: widget.history,
                                 themeMode: widget.themeMode,
                                 onThemeMode: widget.onThemeMode,
                               ),
@@ -397,6 +501,17 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                               'render (lanczos + unsharp), hasilnya bisa di-share.',
                           onTap: _openHd,
                           color: const Color(0xFF2E9E6B),
+                        ),
+                        const SizedBox(height: 10),
+                        _toolCard(
+                          dark,
+                          badge: 'PC',
+                          title: 'KIRIM KE PC',
+                          subtitle:
+                              'HP jadi server Wi-Fi kecil: buka alamatnya di '
+                              'browser PC, unduh file tanpa kabel.',
+                          onTap: _openSendToPc,
+                          color: const Color(0xFF2F6BFF),
                         ),
                         if (_history.isNotEmpty) ...[
                           const SizedBox(height: 24),
@@ -589,19 +704,27 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
           children: [
             const PulsingDot(),
             const SizedBox(width: 8),
-            Text(
-              'SYSTEM STATUS: ACTIVE',
-              style: TextStyle(
-                fontFamily: 'DMMono',
-                fontSize: 10.5,
-                letterSpacing: 1,
-                fontWeight: FontWeight.w500,
-                color: dark ? ZavColors.darkInk : ZavColors.ink,
+            Expanded(
+              child: Text(
+                _serverOk == null
+                    ? 'SYSTEM STATUS: CHECKING…'
+                    : (_serverOk!
+                        ? 'SYSTEM STATUS: ACTIVE'
+                        : 'MIRROR OFFLINE · UNDUH TETAP JALAN'),
+                style: TextStyle(
+                  fontFamily: 'DMMono',
+                  fontSize: 10.5,
+                  letterSpacing: 1,
+                  fontWeight: FontWeight.w500,
+                  color: _serverOk == false
+                      ? ZavColors.accent
+                      : (dark ? ZavColors.darkInk : ZavColors.ink),
+                ),
               ),
             ),
-            const Spacer(),
+            const SizedBox(width: 8),
             Text(
-              'HOME DOWNLOADER',
+              _serverVersion != null ? 'v$_serverVersion' : 'HOME DOWNLOADER',
               style: TextStyle(
                 fontFamily: 'DMMono',
                 fontSize: 9.5,

@@ -33,6 +33,11 @@ class MainActivity : FlutterActivity() {
     private var pendingPick: MethodChannel.Result? = null
     private var pendingFallback: String? = null
 
+    /** Teks yang dikirim dari share sheet / shortcut, menunggu diambil Dart. */
+    private var pendingShare: String? = null
+    private var pendingShortcut: String? = null
+    private var shareChannel: MethodChannel? = null
+
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
 
@@ -85,6 +90,24 @@ class MainActivity : FlutterActivity() {
                     }
                 }
             }
+
+        // Share sheet + app shortcuts: kirim link dari app lain langsung ke
+        // ZaveDown, atau buka fitur lewat long-press ikon.
+        val share = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, SHARE_CHANNEL)
+        shareChannel = share
+        share.setMethodCallHandler { call, result ->
+            when (call.method) {
+                "take" -> {
+                    result.success(
+                        mapOf("text" to pendingShare, "shortcut" to pendingShortcut),
+                    )
+                    pendingShare = null
+                    pendingShortcut = null
+                }
+                else -> result.notImplemented()
+            }
+        }
+        captureIntent(intent)
 
         // Delta updates: the Dart side rebuilds the APK (bspatch in pure Dart);
         // it only needs the path of the APK this build was installed from.
@@ -334,6 +357,35 @@ class MainActivity : FlutterActivity() {
         super.onDestroy()
     }
 
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        captureIntent(intent)
+    }
+
+    /**
+     * Share sheet ("Bagikan ke ZaveDown") dan shortcut long-press ikon.
+     * Teks disimpan sampai Dart meminta lewat channel `take`, jadi tidak
+     * hilang walau engine belum siap saat intent masuk.
+     */
+    private fun captureIntent(intent: Intent?) {
+        if (intent == null) return
+        val action = intent.action ?: return
+        if (action == Intent.ACTION_SEND) {
+            val text = intent.getStringExtra(Intent.EXTRA_TEXT)
+            if (!text.isNullOrBlank()) {
+                pendingShare = text
+                shareChannel?.invokeMethod("sharedText", text)
+            }
+            return
+        }
+        if (action.startsWith(SHORTCUT_PREFIX)) {
+            val id = action.removePrefix(SHORTCUT_PREFIX)
+            pendingShortcut = id
+            shareChannel?.invokeMethod("shortcut", id)
+        }
+    }
+
     /**
      * Opens the system picker (no permission needed) and copies the chosen
      * file into the cache dir so Dart can stream it as a real file.
@@ -408,6 +460,8 @@ class MainActivity : FlutterActivity() {
         private const val PICK_CHANNEL = "id.zavedya.zavedown/picker"
         private const val UPDATE_CHANNEL = "id.zavedya.zavedown/update"
         private const val STORAGE_CHANNEL = "id.zavedya.zavedown/storage"
+        private const val SHARE_CHANNEL = "id.zavedya.zavedown/share"
+        private const val SHORTCUT_PREFIX = "id.zavedya.zavedown.SHORTCUT."
         private const val REQ_PICK = 4711
         private const val REQ_STORAGE = 4712
     }
