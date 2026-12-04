@@ -17,6 +17,7 @@ class AppConfig {
   static const _kTeraboxCookie = 'terabox_cookie';
   static const _kSlidesVideo = 'slides_to_video';
   static const _kStoragePrompt = 'storage_prompt_done';
+  static const _kSearches = 'recent_searches';
 
   static Future<AppConfig> load() async {
     final prefs = await SharedPreferences.getInstance();
@@ -37,6 +38,21 @@ class AppConfig {
   }
 
   Future<void> clearHistory() => _prefs.remove(_kHistory);
+
+  /// Pencarian terakhir (maks 12) — chip di layar cari supaya tidak perlu
+  /// mengetik ulang kata kunci yang sama.
+  List<String> get recentSearches =>
+      _prefs.getStringList(_kSearches) ?? const [];
+
+  Future<void> addSearch(String query) async {
+    final q = query.trim();
+    if (q.length < 2) return;
+    final list = [...recentSearches]..removeWhere((e) => e.toLowerCase() == q.toLowerCase());
+    list.insert(0, q);
+    await _prefs.setStringList(_kSearches, list.take(12).toList());
+  }
+
+  Future<void> clearSearches() => _prefs.remove(_kSearches);
 
   /// Epoch millis of the last automatic update check (0 = never).
   int get lastUpdateCheck => _prefs.getInt(_kLastUpdateCheck) ?? 0;

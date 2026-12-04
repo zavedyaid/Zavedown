@@ -46,6 +46,14 @@ class _SearchScreenState extends State<SearchScreen> {
   /// `youtube 20 · tiktok diblokir (HTTP 403)` — which sources answered.
   String _status = '';
 
+  List<String> _recent = const [];
+
+  @override
+  void initState() {
+    super.initState();
+    _recent = widget.config.recentSearches;
+  }
+
   @override
   void dispose() {
     _controller.dispose();
@@ -85,7 +93,10 @@ class _SearchScreenState extends State<SearchScreen> {
         platform: _platform,
       );
       if (!mounted) return;
+      await widget.config.addSearch(q);
+      if (!mounted) return;
       setState(() {
+        _recent = widget.config.recentSearches;
         _hits = outcome.hits;
         _status = outcome.statusLine;
         _busy = false;
@@ -268,6 +279,61 @@ class _SearchScreenState extends State<SearchScreen> {
                             ],
                           ),
                         ),
+                        if (_recent.isNotEmpty && _hits.isEmpty && !_busy) ...[
+                          const SizedBox(height: 14),
+                          Row(
+                            children: [
+                              Text('TERAKHIR DICARI',
+                                  style: TextStyle(
+                                      fontFamily: 'DMMono',
+                                      fontSize: 9,
+                                      letterSpacing: 0.6,
+                                      color: dark
+                                          ? const Color(0xFF8A8A90)
+                                          : ZavColors.mutedFg)),
+                              const Spacer(),
+                              GestureDetector(
+                                onTap: () async {
+                                  await widget.config.clearSearches();
+                                  if (!mounted) return;
+                                  setState(() => _recent = const []);
+                                },
+                                child: const Text('HAPUS',
+                                    style: TextStyle(
+                                        fontFamily: 'DMMono',
+                                        fontSize: 9,
+                                        color: ZavColors.accent)),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 8),
+                          Wrap(
+                            spacing: 6,
+                            runSpacing: 6,
+                            children: [
+                              for (final q in _recent)
+                                GestureDetector(
+                                  onTap: () {
+                                    _controller.text = q;
+                                    _run();
+                                  },
+                                  child: Container(
+                                    padding: const EdgeInsets.symmetric(
+                                        horizontal: 9, vertical: 6),
+                                    decoration: BoxDecoration(
+                                      color: Colors.transparent,
+                                      border: Border.all(color: line, width: 2),
+                                    ),
+                                    child: Text(q,
+                                        style: TextStyle(
+                                            fontFamily: 'DMMono',
+                                            fontSize: 10.5,
+                                            color: line)),
+                                  ),
+                                ),
+                            ],
+                          ),
+                        ],
                         if (_busy) ...[
                           const SizedBox(height: 22),
                           const ZavLoader(label: 'Mencari…'),
