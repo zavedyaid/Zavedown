@@ -36,10 +36,12 @@ class DownloadEngine {
           YoutubeProvider(),
           InvidiousProvider(),
           TikwmProvider(),
+          // Instagram didahulukan: jalur mirror/crawler-nya cepat, sedangkan
+          // ScrapeApi bisa menunggu puluhan detik sebelum menyerah.
+          InstagramProvider(),
           ScrapeApiProvider(),
           FxTwitterProvider(),
           FacebookProvider(),
-          InstagramProvider(),
           PinterestProvider(),
           RedditProvider(),
           DailymotionProvider(),

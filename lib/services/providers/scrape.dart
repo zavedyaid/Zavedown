@@ -58,7 +58,7 @@ class ScrapeApiProvider implements DownloadProvider {
     final res = await getUrl(
       '$base/api/d/$route?url=${Uri.encodeComponent(url.trim())}',
       headers: browserHeaders(extra: {'Accept': 'application/json'}),
-      timeout: const Duration(seconds: 60),
+      timeout: const Duration(seconds: 20),
     );
 
     Map<String, dynamic>? json;

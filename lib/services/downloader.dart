@@ -214,6 +214,13 @@ class FileDownloader {
     }
   }
 
+  /// CDN Instagram/Facebook kadang menolak IP tertentu (403). Untuk host itu
+  /// unduhan diulang lewat `/stream` di mirror yang meneruskan Range.
+  static bool _cdnProxyable(String url) {
+    final host = Uri.tryParse(url)?.host.toLowerCase() ?? '';
+    return host.endsWith('cdninstagram.com') || host.endsWith('fbcdn.net');
+  }
+
   Future<void> _fetch(
     String url,
     File file, {
@@ -224,6 +231,8 @@ class FileDownloader {
     final part = File('${file.path}.part');
     Object? lastError;
     var canceled = false;
+    var target = url;
+    var triedProxy = false;
 
     for (var attempt = 0; attempt < _maxAttempts; attempt++) {
       var offset = 0;
@@ -233,7 +242,7 @@ class FileDownloader {
         offset = 0;
       }
 
-      final request = http.Request('GET', Uri.parse(url));
+      final request = http.Request('GET', Uri.parse(target));
       request.headers
         ..addAll(browserHeaders(extra: {'Accept': '*/*'}))
         ..addAll(headers ?? const {});
@@ -263,6 +272,12 @@ class FileDownloader {
         return;
       }
       if (response.statusCode != 200 && response.statusCode != 206) {
+        // Sumber menolak koneksi langsung: coba sekali lewat proxy mirror.
+        if (!triedProxy && _cdnProxyable(url)) {
+          triedProxy = true;
+          target = '$kZavedownWeb/stream?url=${Uri.encodeComponent(url)}';
+          continue;
+        }
         throw HttpError('Server balas ${response.statusCode}', response.statusCode);
       }
 

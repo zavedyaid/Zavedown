@@ -29,6 +29,7 @@ const { Readable } = require('node:stream');
 const { pipeline } = require('node:stream/promises');
 const statushd = require('./statushd');
 const pinterest = require('./pinterest');
+const instagram = require('./instagram');
 
 const PORT = Number(process.env.PORT || 3500);
 const HOST = process.env.HOST || '127.0.0.1';
@@ -321,6 +322,9 @@ async function handle(req, res) {
   }
 
   const p = url.pathname;
+
+  // Resolver Instagram (crawl halaman versi Googlebot) + proxy stream CDN.
+  if (await instagram.handle(req, res, url)) return;
 
   // Pencarian Pinterest (halaman redux ~1,4 MB dipangkas jadi JSON kecil).
   if (await pinterest.handle(req, res, url)) return;

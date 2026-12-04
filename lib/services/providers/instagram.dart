@@ -23,8 +23,253 @@ class InstagramProvider implements DownloadProvider {
     caseSensitive: false,
   );
 
+  /// Halaman post versi crawler (Googlebot) tetap dirender tanpa login dan
+  /// membawa `video_versions` / `image_versions2`; embed biasa sering hanya
+  /// mengembalikan shell login dari IP datacenter.
+  static const _googlebot =
+      'Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)';
+
   @override
   Future<MediaResult> resolve(String url) async {
+    final errors = <String>[];
+    // Urutan: mirror (cache, paling cepat) -> crawler di HP -> embed lama.
+    for (final attempt in <Future<MediaResult> Function()>[
+      () => _fromMirror(url),
+      () => _fromCrawler(url),
+      () => _fromEmbed(url),
+    ]) {
+      try {
+        return await attempt();
+      } catch (e) {
+        errors.add(e.toString());
+      }
+    }
+    throw ResolveError(
+      'instagram: media tidak ditemukan. ${errors.isEmpty ? '' : errors.last}',
+    );
+  }
+
+  /// Server ZaveDown meresolve lewat crawler yang sama + cache 10 menit, jadi
+  /// resolve kedua ~0,2 detik dan tetap jalan saat IP HP diblokir Instagram.
+  Future<MediaResult> _fromMirror(String url) async {
+    final res = await getUrl(
+      '$kZavedownWeb/ig/resolve?url=${Uri.encodeComponent(url.trim())}',
+      headers: const {'Accept': 'application/json'},
+      timeout: const Duration(seconds: 12),
+    );
+    if (res.statusCode != 200) {
+      throw ResolveError('instagram: mirror balas ${res.statusCode}');
+    }
+    final raw = jsonDecode(utf8.decode(res.bodyBytes));
+    if (raw is! Map) throw ResolveError('instagram: mirror bukan JSON');
+    final map = raw.cast<String, dynamic>();
+    final err = map['error'];
+    if (err != null) throw ResolveError('instagram: $err');
+
+    final downloads = <DownloadOption>[];
+    for (final item in (map['downloads'] as List? ?? const [])) {
+      if (item is! Map) continue;
+      final link = item['url']?.toString() ?? '';
+      if (link.isEmpty) continue;
+      downloads.add(DownloadOption(
+        label: item['label']?.toString() ?? 'Video',
+        url: link,
+        quality: item['quality']?.toString(),
+        format: item['format']?.toString(),
+      ));
+    }
+    if (downloads.isEmpty) throw ResolveError('instagram: mirror tanpa media');
+
+    final stats = map['stats'];
+    return MediaResult(
+      platform: 'instagram',
+      title: map['title']?.toString() ?? 'Instagram',
+      author: map['author']?.toString(),
+      authorHandle: map['authorHandle']?.toString(),
+      authorAvatar: map['authorAvatar']?.toString(),
+      thumbnail: map['thumbnail']?.toString(),
+      slides: (map['slides'] as List? ?? const [])
+          .map((e) => e.toString())
+          .where((e) => e.startsWith('http'))
+          .toList(),
+      duration: (map['duration'] as num?)?.toInt(),
+      stats: stats is Map
+          ? MediaStats(
+              likes: (stats['likes'] as num?)?.toInt(),
+              comments: (stats['comments'] as num?)?.toInt(),
+              views: (stats['views'] as num?)?.toInt(),
+            )
+          : null,
+      sourceUrl: map['sourceUrl']?.toString() ?? url,
+      downloads: downloads,
+      provider: name,
+    );
+  }
+
+  /// Fallback di HP: baca halaman post sebagai Googlebot.
+  Future<MediaResult> _fromCrawler(String url) async {
+    final code = shortcode(url);
+    if (code == null) throw ResolveError('instagram: link tidak dikenali');
+    final res = await getUrl(
+      'https://www.instagram.com/reel/$code/',
+      headers: const {
+        'User-Agent': _googlebot,
+        'Accept': 'text/html,application/xhtml+xml',
+        'Accept-Language': 'en-US,en;q=0.9,id;q=0.8',
+      },
+      timeout: const Duration(seconds: 15),
+    );
+    if (res.statusCode != 200) {
+      throw ResolveError('instagram: halaman ${res.statusCode}');
+    }
+    final media = parseCrawler(utf8.decode(res.bodyBytes), url);
+    if (media == null) throw ResolveError('instagram: crawler tanpa media');
+    return media;
+  }
+
+  /// Nilai yang posisinya paling dekat dengan post utama. Halaman crawler ikut
+  /// membawa postingan "suggested" yang punya caption/like sendiri.
+  static String? _valueNear(
+      String html, String key, int anchor, RegExp extract) {
+    // Field media utama ada SETELAH `taken_at`; caption "suggested" biasanya
+    // sebelum/sesudahnya. Utamakan kemunculan pertama setelah anchor, baru
+    // jatuh ke yang paling dekat.
+    var best = html.indexOf(key, anchor);
+    if (best < 0) {
+      var bestDistance = 1 << 30;
+      for (var i = html.indexOf(key); i >= 0; i = html.indexOf(key, i + 1)) {
+        final distance = (i - anchor).abs();
+        if (distance < bestDistance) {
+          bestDistance = distance;
+          best = i;
+        }
+      }
+    }
+    if (best < 0) return null;
+    final end = best + 600 < html.length ? best + 600 : html.length;
+    return extract.firstMatch(html.substring(best, end))?.group(1);
+  }
+
+  /// `parseInstagram` versi Dart untuk halaman crawler. Statis supaya bisa
+  /// dites dengan HTML contoh.
+  static MediaResult? parseCrawler(String html, String url) {
+    final anchor = html.indexOf('"taken_at"');
+    final start = anchor < 0 ? 0 : (anchor > 2000 ? anchor - 2000 : 0);
+    final end = anchor < 0
+        ? html.length
+        : (anchor + 60000 < html.length ? anchor + 60000 : html.length);
+    final scope = html.substring(start, end);
+
+    String? first(String source, RegExp re) => re.firstMatch(source)?.group(1);
+
+    var videos = <String>[];
+    final rawVideos = first(
+        scope, RegExp(r'"video_versions"\s*:\s*(\[[\s\S]*?\])\s*,\s*"'));
+    if (rawVideos != null) {
+      try {
+        final arr = jsonDecode(rawVideos) as List;
+        videos = arr
+            .whereType<Map>()
+            .map((v) => _decode(v['url']?.toString() ?? ''))
+            .whereType<String>()
+            .where((u) => u.startsWith('http'))
+            .toList();
+      } catch (_) {}
+    }
+    if (videos.isEmpty) {
+      final one = first(scope, RegExp(r'"url"\s*:\s*"(https:[^"]+\.mp4[^"]*)"'));
+      final u = one == null ? null : _decode(one);
+      if (u != null && u.startsWith('http')) videos = [u];
+    }
+
+    var images = <String>[];
+    final rawImages = first(
+        scope,
+        RegExp(r'"image_versions2"\s*:\s*\{\s*"candidates"\s*:\s*(\[[\s\S]*?\])'));
+    if (rawImages != null) {
+      try {
+        final arr = jsonDecode(rawImages) as List;
+        images = arr
+            .whereType<Map>()
+            .map((c) => _decode(c['url']?.toString() ?? ''))
+            .whereType<String>()
+            .where((u) => u.startsWith('http'))
+            .toList();
+      } catch (_) {}
+    }
+    final ogImage = _unescape(_meta(html, 'og:image'));
+    if (images.isEmpty && ogImage != null && ogImage.isNotEmpty) images = [ogImage];
+
+    final downloads = <DownloadOption>[];
+    if (videos.isNotEmpty) {
+      downloads.add(DownloadOption(
+        label: 'Video · MP4',
+        url: videos.first,
+        quality: 'hd',
+        format: 'MP4',
+      ));
+    } else {
+      for (var i = 0; i < images.length; i++) {
+        downloads.add(DownloadOption(
+          label: images.length > 1 ? 'Foto ${i + 1}' : 'Foto',
+          url: images[i],
+          quality: 'image',
+          format: images[i].contains('.png') ? 'PNG' : 'JPG',
+        ));
+      }
+    }
+    if (downloads.isEmpty) return null;
+
+    final captionRaw = _valueNear(
+        html,
+        '"caption"',
+        anchor < 0 ? 0 : anchor,
+        RegExp(r'"caption"\s*:\s*\{[\s\S]{0,400}?"text"\s*:\s*"((?:[^"\\]|\\.)*)"'));
+    final caption = captionRaw == null ? null : _decode(captionRaw)?.trim();
+    final ogTitle = _unescape(_meta(html, 'og:title'));
+    var title = caption ??
+        (ogTitle == null
+            ? null
+            : ogTitle.replaceFirst(RegExp(r'^.*?on Instagram:\s*'), ''));
+    title = title?.replaceAll(RegExp(r'^["“]|["”]$'), '').trim();
+    final description = _unescape(_meta(html, 'og:description')) ?? '';
+    final author = RegExp(r'-\s*([A-Za-z0-9_.]+)\s+on\s')
+            .firstMatch(description)
+            ?.group(1) ??
+        first(html, RegExp(r'"username"\s*:\s*"([A-Za-z0-9_.]{2,40})"'));
+    final avatarRaw =
+        first(html, RegExp(r'"profile_pic_url"\s*:\s*"((?:[^"\\]|\\.)*)"'));
+    final avatar = avatarRaw == null ? null : _decode(avatarRaw);
+    final likes = int.tryParse(_valueNear(html, '"like_count"',
+            anchor < 0 ? 0 : anchor, RegExp(r'"like_count"\s*:\s*(\d+)')) ??
+        '');
+    final comments = int.tryParse(_valueNear(html, '"comment_count"',
+            anchor < 0 ? 0 : anchor, RegExp(r'"comment_count"\s*:\s*(\d+)')) ??
+        '');
+    final duration = num.tryParse(
+        first(scope, RegExp(r'"video_duration"\s*:\s*([0-9.]+)')) ?? '');
+
+    return MediaResult(
+      platform: 'instagram',
+      title: (title == null || title.isEmpty) ? 'Instagram' : title,
+      author: author,
+      authorHandle: author == null ? null : '@$author',
+      authorAvatar: avatar,
+      thumbnail: ogImage ?? (images.isEmpty ? null : images.first),
+      slides: videos.isEmpty ? images : const [],
+      duration: duration?.round(),
+      stats: (likes == null && comments == null)
+          ? null
+          : MediaStats(likes: likes, comments: comments),
+      sourceUrl: url,
+      downloads: downloads,
+      provider: 'instagram',
+    );
+  }
+
+  /// Jalur lama: halaman embed (kadang masih jalan di HP/IP tertentu) dan
+  /// satu-satunya yang membawa komentar + avatar.
+  Future<MediaResult> _fromEmbed(String url) async {
     final m = _codeRe.firstMatch(url);
     if (m == null) {
       throw ResolveError('instagram: link post/reel tidak dikenali');
@@ -36,6 +281,7 @@ class InstagramProvider implements DownloadProvider {
     final res = await getUrl(
       'https://www.instagram.com/$kind/$code/embed/captioned/',
       headers: browserHeaders(referer: 'https://www.instagram.com/'),
+      timeout: const Duration(seconds: 12),
     );
     if (res.statusCode != 200) {
       throw ResolveError('instagram: balasan ${res.statusCode}');
@@ -73,10 +319,7 @@ class InstagramProvider implements DownloadProvider {
     }
 
     if (downloads.isEmpty) {
-      throw ResolveError(
-        'instagram: media tidak ditemukan (post privat, atau Instagram menolak '
-        'permintaan dari koneksi ini)',
-      );
+      throw ResolveError('instagram: embed tanpa media');
     }
 
     final identity = parseEmbed(html);

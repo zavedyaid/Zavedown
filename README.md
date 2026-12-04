@@ -116,7 +116,8 @@ Digenerate oleh `tool/gen_icon.py`.
 - **Halaman "How to Use"** — 4 langkah bergambar (doodle tangan) + kartu fitur
   di beranda, plus marquee daftar platform.
 - **Tentang** — info aplikasi + pembuat.
-- **Notifikasi pengembangan** — popup sekali di pembukaan pertama.
+- **Notifikasi pengembangan** — popup maksimal sekali per 24 jam (bukan tiap
+  app dibuka).
 - **Chip clipboard** — begitu app dibuka lagi, link yang ada di clipboard
   langsung ditawarkan sebagai chip sekali-tap di atas kolom input.
 - **Auto update** — cek versi baru saat dibuka (throttled), unduh + verifikasi
@@ -136,6 +137,10 @@ Resolusi jalan **di HP**, langsung ke sumber scrape-nya — tidak lewat
   instance Invidious (`yt.chocolatemoo53.com`, stream di-proxy `?local=true`)
   sebagai cadangan.
 - Pinterest → halaman pin publik (state React-nya memuat `videoUrls`).
+- Instagram → mirror `zavedown.zavedya.id/ig/resolve` (halaman post versi
+  crawler Googlebot + cache 10 menit; resolve kedua ~0,2 detik), lalu crawler
+  yang sama di HP, lalu halaman embed. CDN yang menolak IP HP (403) otomatis
+  diulang lewat `/stream` yang meneruskan Range.
 - Reddit → `www.reddit.com/comments/<id>.json` (video v.redd.it, galeri, gambar).
 - Dailymotion → metadata player publik (`qualities` MP4 progresif).
 
