@@ -27,6 +27,10 @@ class HdScreen extends StatefulWidget {
   State<HdScreen> createState() => _HdScreenState();
 }
 
+/// Tahap pemrosesan video HD — dipakai untuk label tombol + progress bar,
+/// supaya tidak ada lagi angka 100% yang menggantung tanpa hasil.
+enum _HdStage { idle, uploading, processing, rendering, fetching, done }
+
 class _HdScreenState extends State<HdScreen> {
   static const _hd = StatusHd();
   static const _maxBytes = 90 * 1024 * 1024;
@@ -44,15 +48,38 @@ class _HdScreenState extends State<HdScreen> {
   File? _video;
   String _videoName = '';
   int _videoSize = 0;
-  bool _uploading = false;
-  double _uploadProgress = 0;
-  bool _downloading = false;
-  double _downloadProgress = 0;
+  _HdStage _stage = _HdStage.idle;
+  double _progress = 0;
+  int _renderPercent = 0;
+  bool _polling = false;
+  int _pollFails = 0;
   StatusHdSession? _session;
   StatusHdJob? _job;
   Timer? _timer;
   String? _videoError;
   String? _savedVideoPath;
+
+  bool get _videoBusy =>
+      _stage == _HdStage.uploading ||
+      _stage == _HdStage.processing ||
+      _stage == _HdStage.rendering ||
+      _stage == _HdStage.fetching;
+
+  String get _stageLabel {
+    switch (_stage) {
+      case _HdStage.uploading:
+        return 'Upload ${(_progress * 100).round()}%';
+      case _HdStage.processing:
+        return 'Server memproses…';
+      case _HdStage.rendering:
+        return 'Render $_renderPercent%';
+      case _HdStage.fetching:
+        return 'Ambil hasil ${(_progress * 100).round()}%';
+      case _HdStage.done:
+      case _HdStage.idle:
+        return 'Jadikan HD';
+    }
+  }
 
   @override
   void dispose() {
@@ -101,11 +128,15 @@ class _HdScreenState extends State<HdScreen> {
 
   // ── video ───────────────────────────────────────────────────────────────
   Future<void> _pickVideo() async {
+    _timer?.cancel();
     setState(() {
       _videoError = null;
       _savedVideoPath = null;
       _job = null;
       _session = null;
+      _stage = _HdStage.idle;
+      _progress = 0;
+      _renderPercent = 0;
     });
     try {
       final picked = await const VideoPicker().pick();
@@ -127,67 +158,118 @@ class _HdScreenState extends State<HdScreen> {
 
   Future<void> _enhanceVideo() async {
     final file = _video;
-    if (file == null || _uploading) return;
+    if (file == null || _videoBusy) return;
+    _timer?.cancel();
     setState(() {
-      _uploading = true;
-      _uploadProgress = 0;
+      _stage = _HdStage.uploading;
+      _progress = 0;
+      _renderPercent = 0;
       _videoError = null;
       _savedVideoPath = null;
       _job = null;
+      _session = null;
     });
     try {
       final session = await _hd.upload(file, onProgress: (p) {
-        if (mounted) setState(() => _uploadProgress = p);
+        if (!mounted) return;
+        // Jangan tampilkan 100% sebelum server membalas — dulu di sinilah
+        // angkanya nyangkut di 100% padahal upload belum selesai.
+        final shown = (p * 0.99).clamp(0.0, 0.99);
+        if (shown - _progress < 0.005 && shown < 0.99) return;
+        setState(() => _progress = shown);
       });
       if (!mounted) return;
       setState(() {
         _session = session;
-        _uploading = false;
+        _stage = _HdStage.processing;
+        _progress = 0;
       });
       final job = await _hd.render(session.code, 'hd2x');
       if (!mounted) return;
-      setState(() => _job = job);
-      _poll();
+      setState(() {
+        _job = job;
+        _renderPercent = job.percent.clamp(0, 99);
+        _progress = _renderPercent / 100;
+        _stage = job.isError
+            ? _HdStage.idle
+            : (job.isDone ? _HdStage.fetching : _HdStage.rendering);
+      });
+      if (job.isError) {
+        setState(() => _videoError = 'Render gagal: ${job.error ?? 'error'}');
+        return;
+      }
+      if (job.isDone) {
+        await _downloadResult(session.code, job);
+      } else {
+        _poll();
+      }
     } catch (e) {
       if (!mounted) return;
       setState(() {
         _videoError = e.toString();
-        _uploading = false;
+        _stage = _HdStage.idle;
       });
     }
   }
 
   void _poll() {
     _timer?.cancel();
+    _pollFails = 0;
     _timer = Timer.periodic(const Duration(seconds: 2), (timer) async {
       final session = _session;
-      if (session == null) {
-        timer.cancel();
-        return;
-      }
+      if (session == null || _polling) return;
+      _polling = true;
       try {
         final job = await _hd.status(session.code);
         if (!mounted) return;
-        setState(() => _job = job);
+        _pollFails = 0;
+        setState(() {
+          _job = job;
+          _renderPercent = job.percent.clamp(0, 99);
+          if (job.isRunning) {
+            _stage = _HdStage.rendering;
+            _progress = _renderPercent / 100;
+          }
+        });
         if (!job.isRunning) {
           timer.cancel();
-          if (job.isDone) await _downloadResult(session.code, job);
+          if (job.isDone) {
+            await _downloadResult(session.code, job);
+          } else {
+            setState(() {
+              _stage = _HdStage.idle;
+              _videoError = 'Render gagal: ${job.error ?? 'error'}';
+            });
+          }
         }
       } catch (e) {
-        if (!mounted) return;
-        setState(() => _videoError = e.toString());
-        timer.cancel();
+        // Satu request gagal bukan berarti render gagal — server tetap jalan.
+        // Beri beberapa kesempatan sebelum menyerah.
+        _pollFails++;
+        if (_pollFails >= 4) {
+          timer.cancel();
+          if (mounted) {
+            setState(() {
+              _stage = _HdStage.idle;
+              _videoError = 'Koneksi ke server putus: $e';
+            });
+          }
+        }
+      } finally {
+        _polling = false;
       }
     });
   }
 
   Future<void> _downloadResult(String code, StatusHdJob job) async {
     setState(() {
-      _downloading = true;
-      _downloadProgress = 0;
+      _stage = _HdStage.fetching;
+      _progress = 0;
     });
     try {
-      final url = job.result ?? _hd.resultUrl(code, quality: 'hd2x', download: true);
+      // `job.result` dari server berupa path relatif (/statushd/api/result…),
+      // jadi jangan dipakai langsung — selalu susun URL absolut.
+      final url = _hd.resultUrl(code, quality: job.quality ?? 'hd2x', download: true);
       final req = http.Request('GET', Uri.parse(url));
       final res = await httpClient.send(req).timeout(const Duration(seconds: 60));
       if (res.statusCode != 200) {
@@ -199,15 +281,15 @@ class _HdScreenState extends State<HdScreen> {
       final sink = file.openWrite();
       var received = 0;
       try {
-        await for (final chunk in res.stream) {
+        // Timeout per-chunk: kalau koneksi mati di tengah, jangan gantung.
+        await for (final chunk in res.stream.timeout(const Duration(seconds: 45))) {
           sink.add(chunk);
           received += chunk.length;
-          if (total > 0 && mounted) {
-            final p = (received / total).clamp(0.0, 1.0);
-            // Batasi repaint: cukup tiap ~2%.
-            if (p - _downloadProgress > 0.02 || p >= 1) {
-              setState(() => _downloadProgress = p);
-            }
+          if (!mounted || total <= 0) continue;
+          // 100% baru boleh muncul setelah file benar-benar selesai ditulis.
+          final p = (received / total).clamp(0.0, 1.0) * 0.99;
+          if (p - _progress > 0.01 || p >= 0.99) {
+            setState(() => _progress = p);
           }
         }
         await sink.flush();
@@ -215,12 +297,19 @@ class _HdScreenState extends State<HdScreen> {
         await sink.close();
       }
       if (!mounted) return;
-      setState(() => _savedVideoPath = file.path);
+      setState(() {
+        _savedVideoPath = file.path;
+        _stage = _HdStage.done;
+        _progress = 1;
+      });
       zavToast(context, 'Hasil HD disimpan: ${file.path}');
     } catch (e) {
-      if (mounted) setState(() => _videoError = e.toString());
-    } finally {
-      if (mounted) setState(() => _downloading = false);
+      if (mounted) {
+        setState(() {
+          _videoError = e.toString();
+          _stage = _HdStage.idle;
+        });
+      }
     }
   }
 
@@ -386,13 +475,21 @@ class _HdScreenState extends State<HdScreen> {
             ),
             const SizedBox(height: 8),
             NeoButton(
-              label: _photoBusy ? 'Memproses…' : 'Jadikan HD',
+              label: _photoBusy ? 'Upscale 2×…' : 'Jadikan HD',
               icon: Icons.hd_outlined,
               filled: true,
               expand: true,
               busy: _photoBusy,
               onTap: _photoPath == null || _photoBusy ? null : _enhancePhoto,
             ),
+            if (_photoBusy) ...[
+              const SizedBox(height: 10),
+              const ClipRRect(
+                child: LinearProgressIndicator(
+                  minHeight: 12,
+                ),
+              ),
+            ],
             if (out != null) ...[
               const SizedBox(height: 8),
               Row(
@@ -470,37 +567,41 @@ class _HdScreenState extends State<HdScreen> {
               icon: Icons.video_library_outlined,
               small: _video != null,
               expand: true,
-              onTap: _uploading ? null : _pickVideo,
+              onTap: _videoBusy ? null : _pickVideo,
             ),
             const SizedBox(height: 8),
             NeoButton(
-              label: _downloading
-                  ? 'Ambil hasil ${(_downloadProgress * 100).round()}%'
-                  : (_uploading
-                      ? 'Upload ${(_uploadProgress * 100).round()}%'
-                      : (job != null && job.isRunning
-                          ? 'Render ${job.percent}%'
-                          : 'Jadikan HD')),
+              label: _stageLabel,
               icon: Icons.hd_outlined,
               filled: true,
               expand: true,
-              busy: _uploading || _downloading,
-              onTap: _video == null ||
-                      _uploading ||
-                      (job != null && job.isRunning)
-                  ? null
-                  : _enhanceVideo,
+              busy: _videoBusy,
+              onTap: _video == null || _videoBusy ? null : _enhanceVideo,
             ),
-            if (job != null && job.isRunning) ...[
+            if (_videoBusy) ...[
               const SizedBox(height: 10),
               ClipRRect(
                 child: LinearProgressIndicator(
-                  value: job.percent / 100,
+                  // "Server memproses…" belum punya angka: pakai bar jalan.
+                  value: _stage == _HdStage.processing ? null : _progress,
                   minHeight: 12,
                   backgroundColor: ZavColors.muted.withValues(alpha: 0.2),
                   color: ZavColors.accent,
                 ),
               ),
+              if (_stage == _HdStage.rendering)
+                Padding(
+                  padding: const EdgeInsets.only(top: 6),
+                  child: Text(
+                    'Render jalan di server. Persen berhenti di 99% sampai '
+                    'file benar-benar selesai ditulis, lalu hasilnya diunduh.',
+                    style: TextStyle(
+                        fontFamily: 'DMMono',
+                        fontSize: 9.5,
+                        height: 1.5,
+                        color: sub),
+                  ),
+                ),
             ],
             if (job != null && job.isError) ...[
               const SizedBox(height: 10),

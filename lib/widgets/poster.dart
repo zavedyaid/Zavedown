@@ -207,11 +207,12 @@ class PosterComposer extends StatelessWidget {
               Positioned.fill(
                 child: ColoredBox(color: Colors.black.withValues(alpha: darken)),
               ),
-            // Kartu + karakter: urutannya bisa dibalik. Default kartu di
-            // belakang karakter (karakter yang menimpa kartu).
-            if (character != null && !cardsOnTop) _characterLayer(),
-            for (var i = 0; i < 4; i++) _card(i, k, w, h),
+            // Kartu + karakter: Stack menggambar anak terakhir paling atas.
+            // Default (cardsOnTop=false) kartu DULU, karakter TERAKHIR —
+            // jadi badan orang menimpa kartu, bukan sebaliknya.
             if (character != null && cardsOnTop) _characterLayer(),
+            for (var i = 0; i < 4; i++) _card(i, k, w, h),
+            if (character != null && !cardsOnTop) _characterLayer(),
           ],
         ),
       ),

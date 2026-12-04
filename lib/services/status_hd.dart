@@ -28,31 +28,24 @@ class StatusHd {
     final total = await file.length();
     if (total <= 0) throw HttpError('File kosong');
 
-    final req = http.StreamedRequest('POST', uri);
-    req.contentLength = total;
+    // Stream langsung dari file. `StreamedRequest` biasa menampung seluruh isi
+    // ke buffer dulu, jadi progres bisa mentok 100% padahal soket masih
+    // mengirim; stream di bawah di-pull sesuai kecepatan jaringan, jadi
+    // persennya benar-benar byte yang sudah diterima server.
+    final req = _FileUploadRequest('POST', uri, file, total, onProgress);
     req.headers['Content-Type'] = 'video/mp4';
 
-    var sent = 0;
-    final reader = file.openRead().listen(
-      (chunk) {
-        req.sink.add(chunk);
-        sent += chunk.length;
-        onProgress?.call(total == 0 ? 0 : sent / total);
-      },
-      onError: (Object e) => req.sink.addError(e),
-      onDone: () => req.sink.close(),
-      cancelOnError: true,
-    );
-
     try {
-      final res = await httpClient.send(req);
-      final body = await res.stream.bytesToString();
+      final res = await httpClient.send(req).timeout(const Duration(minutes: 5));
+      final body = await res.stream
+          .bytesToString()
+          .timeout(const Duration(seconds: 60));
       if (res.statusCode != 200) {
         throw HttpError(_errorOf(body) ?? 'Upload gagal (${res.statusCode})', res.statusCode);
       }
       return StatusHdSession.fromJson(jsonDecode(body) as Map<String, dynamic>);
-    } finally {
-      await reader.cancel();
+    } on TimeoutException {
+      throw HttpError('Upload ke server timeout — coba lagi atau pakai video lebih kecil.');
     }
   }
 
@@ -105,6 +98,43 @@ class StatusHd {
       if (json is Map && json['error'] != null) return json['error'].toString();
     } catch (_) {}
     return null;
+  }
+}
+
+/// Request yang mengalirkan file langsung dari disk dengan backpressure.
+///
+/// `StreamedRequest` biasa menaruh chunk ke `StreamController` sync tanpa
+/// menunggu soket, sehingga `onProgress` bisa menyentuh 100% jauh sebelum
+/// upload benar-benar selesai (persen mentok di 100%). Di sini stream file
+/// di-pull oleh klien HTTP sesuai kecepatan jaringan.
+class _FileUploadRequest extends http.BaseRequest {
+  _FileUploadRequest(
+    super.method,
+    super.url,
+    this.file,
+    this.total,
+    this.onProgress,
+  );
+
+  final File file;
+  final int total;
+  final void Function(double progress)? onProgress;
+
+  @override
+  http.ByteStream finalize() {
+    super.finalize();
+    var sent = 0;
+    return http.ByteStream(
+      file.openRead().transform<List<int>>(
+        StreamTransformer.fromHandlers(
+          handleData: (chunk, sink) {
+            sent += chunk.length;
+            onProgress?.call(total <= 0 ? 0 : (sent / total).clamp(0.0, 1.0));
+            sink.add(chunk);
+          },
+        ),
+      ),
+    );
   }
 }
 

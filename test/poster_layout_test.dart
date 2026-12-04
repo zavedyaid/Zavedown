@@ -93,18 +93,20 @@ void main() {
   testWidgets('kartu di belakang karakter secara default', (tester) async {
     final children = await _stackChildren(tester, cardsOnTop: false);
 
-    // foto, karakter, lalu 4 kartu -> karakter digambar sebelum kartu.
+    // Stack menggambar anak terakhir paling atas: foto, 4 kartu, lalu
+    // karakter — jadi orangnya menimpa kartu.
     expect(children, hasLength(6));
-    expect(_isCharacter(children[1]), isTrue);
-    expect(_isCharacter(children.last), isFalse);
+    expect(_isCharacter(children.last), isTrue);
+    expect(children.where(_isCharacter), hasLength(1));
   });
 
   testWidgets('cardsOnTop membalik urutan: kartu di depan karakter',
       (tester) async {
     final children = await _stackChildren(tester, cardsOnTop: true);
 
+    // Karakter digambar duluan, kartu di atasnya.
     expect(children, hasLength(6));
-    expect(_isCharacter(children.first), isFalse);
-    expect(_isCharacter(children.last), isTrue);
+    expect(_isCharacter(children[1]), isTrue);
+    expect(_isCharacter(children.last), isFalse);
   });
 }
