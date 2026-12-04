@@ -119,6 +119,8 @@ Resolusi jalan **di HP**, langsung ke sumber scrape-nya — tidak lewat
   instance Invidious (`yt.chocolatemoo53.com`, stream di-proxy `?local=true`)
   sebagai cadangan.
 - Pinterest → halaman pin publik (state React-nya memuat `videoUrls`).
+- Reddit → `www.reddit.com/comments/<id>.json` (video v.redd.it, galeri, gambar).
+- Dailymotion → metadata player publik (`qualities` MP4 progresif).
 
 Tiap platform punya rantai cadangan; provider pertama yang berhasil menang, jadi
 satu sumber down tidak bikin link gagal.
@@ -139,10 +141,12 @@ dibuka di player TikTok).
 | TikTok, Instagram, X/Twitter, Facebook | langsung jalan (API scrape) |
 | YouTube (video + audio) | langsung jalan (InnerTube, cadangan Invidious) |
 | Pinterest | langsung jalan |
+| Reddit | langsung jalan (post `.json` publik: video, galeri, gambar) |
+| Dailymotion | sebagian — video dengan MP4 progresif; yang HLS saja ditolak dengan pesan jelas |
 
-Situs lain yang dulu ditangani `downloader/aio` (reddit, dailymotion, vk,
-streamable, terabox, dll) **tidak lagi didukung**: jalur itu butuh `yt-dlp` di
-server, dan aplikasi ini sekarang tidak punya server di tengah.
+Situs lain yang dulu ditangani `downloader/aio` (vk, streamable, dll) **tidak
+lagi didukung**: jalur itu butuh `yt-dlp` di server, dan aplikasi ini sekarang
+tidak punya server di tengah.
 
 Tambah jalur baru: buat class di `lib/services/providers/` yang implement
 `DownloadProvider`, lalu daftarkan di `lib/services/engine.dart`. Tidak ada
