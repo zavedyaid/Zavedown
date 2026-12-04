@@ -14,6 +14,7 @@ import '../models/media.dart';
 import '../services/config.dart';
 import '../services/download_manager.dart';
 import '../services/history_store.dart';
+import '../services/http_client.dart';
 import '../services/slideshow.dart';
 import '../services/updater.dart';
 import 'queue_screen.dart';
@@ -331,9 +332,11 @@ class _ResultScreenState extends State<ResultScreen> {
       );
     } else if (r.animatedThumbnail != null && r.animatedThumbnail!.isNotEmpty) {
       child = Image.network(r.animatedThumbnail!,
+          headers: imageHeaders(),
           fit: BoxFit.contain, errorBuilder: (_, e, s) => _placeholder(dark));
     } else if (r.thumbnail != null && r.thumbnail!.isNotEmpty) {
       child = Image.network(r.thumbnail!,
+          headers: imageHeaders(),
           fit: BoxFit.cover,
           cacheWidth: 1080,
           filterQuality: FilterQuality.low,
@@ -972,7 +975,7 @@ class _Avatar extends StatelessWidget {
       clipBehavior: Clip.antiAlias,
       child: url == null || url!.isEmpty
           ? placeholder
-          : Image.network(url!, fit: BoxFit.cover,
+          : Image.network(url!, headers: imageHeaders(), fit: BoxFit.cover,
               errorBuilder: (_, e, s) => placeholder),
     );
   }
@@ -1008,6 +1011,7 @@ class _SlideShowState extends State<_SlideShow> {
           onPageChanged: (i) => setState(() => _page = i),
           itemBuilder: (_, i) => Image.network(
             widget.images[i],
+            headers: imageHeaders(),
             cacheWidth: 1080,
             filterQuality: FilterQuality.low,
             fit: BoxFit.contain,
@@ -1437,6 +1441,7 @@ class _VideoPreviewState extends State<_VideoPreview> {
           if (widget.poster != null && widget.poster!.isNotEmpty)
             Image.network(
               widget.poster!,
+              headers: imageHeaders(),
               fit: BoxFit.cover,
               cacheWidth: 1080,
               errorBuilder: (_, e, s) => Container(color: Colors.black12),

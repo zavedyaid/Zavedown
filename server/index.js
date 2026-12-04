@@ -28,6 +28,7 @@ const path = require('node:path');
 const { Readable } = require('node:stream');
 const { pipeline } = require('node:stream/promises');
 const statushd = require('./statushd');
+const pinterest = require('./pinterest');
 
 const PORT = Number(process.env.PORT || 3500);
 const HOST = process.env.HOST || '127.0.0.1';
@@ -320,6 +321,9 @@ async function handle(req, res) {
   }
 
   const p = url.pathname;
+
+  // Pencarian Pinterest (halaman redux ~1,4 MB dipangkas jadi JSON kecil).
+  if (await pinterest.handle(req, res, url)) return;
 
   if (p === '/healthz') {
     const body = JSON.stringify({ ok: true, version: manifestCache.raw?.versionName || null });

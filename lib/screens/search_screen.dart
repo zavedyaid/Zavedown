@@ -8,6 +8,7 @@ import '../models/search.dart';
 import '../services/config.dart';
 import '../services/download_manager.dart';
 import '../services/engine.dart';
+import '../services/http_client.dart';
 import '../services/search.dart';
 import '../services/updater.dart';
 import 'result_screen.dart';
@@ -449,6 +450,7 @@ class _SearchScreenState extends State<SearchScreen> {
                 ? Container(color: dark ? ZavColors.darkMuted : ZavColors.muted)
                 : Image.network(
                     thumb,
+                    headers: imageHeaders(referer: 'https://www.pinterest.com/'),
                     fit: BoxFit.cover,
                     // Decode at the size shown, not at 1080p: full-size
                     // bitmaps in a scrolling list are what makes it stutter.

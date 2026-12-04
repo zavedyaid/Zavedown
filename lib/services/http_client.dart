@@ -31,6 +31,15 @@ const kStatusHdBot = String.fromEnvironment(
   defaultValue: '84899084251',
 );
 
+/// Situs + mirror ZaveDown (server/ di port 3500). Dipakai untuk cek update dan
+/// cadangan pencarian: halaman redux Pinterest (~1,4 MB) dipangkas di server
+/// jadi JSON kecil, karena di jaringan seluler request 1,4 MB sering timeout
+/// (dan sebagian jaringan memblokir pinterest.com sama sekali).
+const kZavedownWeb = String.fromEnvironment(
+  'ZAVEDOWN_WEB',
+  defaultValue: 'https://zavedown.zavedya.id',
+);
+
 class HttpError implements Exception {
   HttpError(this.message, [this.status]);
   final String message;
@@ -47,6 +56,19 @@ Map<String, String> browserHeaders({Map<String, String>? extra, String? referer}
       'Accept-Language': 'en-US,en;q=0.9,id;q=0.8',
       if (referer != null) 'Referer': referer,
       ...?extra,
+    };
+
+/// Header untuk memuat thumbnail/gambar remote (`Image.network`).
+///
+/// Tanpa ini Flutter mengirim UA `Dart/3.x (dart:io)` dan hampir tanpa header
+/// lain; beberapa CDN gambar menolaknya (403 / halaman error), dan thumbnail
+/// Pinterest butuh `Referer` pinterest.com. Akibatnya kartu hasil pencarian
+/// jadi kotak abu-abu walau datanya ada.
+Map<String, String> imageHeaders({String? referer}) => {
+      'User-Agent': kBrowserUA,
+      'Accept': 'image/avif,image/webp,image/apng,image/*,*/*;q=0.8',
+      'Accept-Language': 'en-US,en;q=0.9,id;q=0.8',
+      if (referer != null) 'Referer': referer,
     };
 
 Future<http.Response> getUrl(

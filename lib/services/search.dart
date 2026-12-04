@@ -403,12 +403,89 @@ class MediaSearch {
   /// Pinterest answers its server-rendered search page with the whole result
   /// set embedded as redux state — no key, no login. Photo pins carry the
   /// original JPEG/PNG, video pins a plain MP4 (`V_720P`), both on i.pinimg.com.
+  ///
+  /// That page is ~1,4 MB. On Indonesian mobile data it often blows past the
+  /// timeout, and some networks block pinterest.com outright, which used to
+  /// surface as "pinterest jaringan lambat" and zero pictures. So the mirror
+  /// (`kZavedownWeb/pinterest/search`) parses the page server-side and answers
+  /// with ~10 KB of JSON; direct scraping stays as the fallback for when the
+  /// mirror is down.
   Future<List<SearchHit>> _pinterest(String q, SearchKind kind) async {
-    final html = await _getText(
-      'https://www.pinterest.com/search/pins/'
-      '?q=${Uri.encodeQueryComponent(q)}&rs=typed',
+    final kindName = kind == SearchKind.video ? 'video' : 'photo';
+    Object? mirrorError;
+    try {
+      final hits = await _pinterestViaMirror(q, kindName);
+      if (hits.isNotEmpty) return hits;
+    } catch (e) {
+      mirrorError = e;
+    }
+    try {
+      final html = await _getText(
+        'https://www.pinterest.com/search/pins/'
+        '?q=${Uri.encodeQueryComponent(q)}&rs=typed',
+      );
+      final hits = parsePinterest(html, kind, query: q);
+      if (hits.isNotEmpty) return hits;
+      throw HttpError('pinterest: halaman tanpa hasil (kemungkinan diblokir)');
+    } catch (e) {
+      throw mirrorError ?? e;
+    }
+  }
+
+  /// Mirror kecil di server sendiri: `{hits: [{title, page, image, thumb, video}]}`.
+  Future<List<SearchHit>> _pinterestViaMirror(String q, String kind) async {
+    final res = await getUrl(
+      '$kZavedownWeb/pinterest/search'
+      '?q=${Uri.encodeQueryComponent(q)}&kind=$kind',
+      headers: browserHeaders(extra: {'Accept': 'application/json'}),
+      timeout: _timeout,
     );
-    return parsePinterest(html, kind, query: q);
+    if (res.statusCode != 200) {
+      throw HttpError('pinterest balas ${res.statusCode}', res.statusCode);
+    }
+    return parsePinterestMirror(
+      jsonDecode(utf8.decode(res.bodyBytes, allowMalformed: true)),
+      kind,
+    );
+  }
+
+  /// Pure: bentuk jawaban `GET /pinterest/search` di mirror ZaveDown
+  /// (`{hits: [{title, page, image, thumb, video}]}`) -> [SearchHit].
+  @visibleForTesting
+  static List<SearchHit> parsePinterestMirror(Object? json, String kind) {
+    final list = json is Map ? json['hits'] : null;
+    if (list is! List) return const [];
+    final out = <SearchHit>[];
+    for (final raw in list) {
+      if (raw is! Map) continue;
+      final page = _text(raw['page']);
+      final image = _text(raw['image']);
+      final video = _text(raw['video']);
+      final thumb = _text(raw['thumb']) ?? image;
+      final title = _text(raw['title']) ?? 'Pinterest';
+      if (kind == 'video') {
+        if (video == null) continue;
+        out.add(SearchHit(
+          platform: 'pinterest',
+          kind: SearchKind.video,
+          title: title,
+          url: page ?? video,
+          directUrl: video,
+          thumb: thumb,
+        ));
+      } else {
+        if (image == null) continue;
+        out.add(SearchHit(
+          platform: 'pinterest',
+          kind: SearchKind.photo,
+          title: title,
+          url: page ?? image,
+          directUrl: image,
+          thumb: thumb,
+        ));
+      }
+    }
+    return out;
   }
 
   /// Pure: parses the `__PWS_INITIAL_PROPS__` blob of a Pinterest search page.

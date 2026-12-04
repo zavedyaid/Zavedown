@@ -7,6 +7,7 @@ import 'package:share_plus/share_plus.dart';
 import '../core/theme.dart';
 import '../core/ui.dart';
 import '../services/history_store.dart';
+import '../services/http_client.dart';
 
 /// The download gallery — every saved file, newest first, as a grid of
 /// thumbnails. Tap a tile for open / share / delete / jump-to-source.
@@ -181,6 +182,7 @@ class GalleryScreen extends StatelessWidget {
     }
     if (record.thumbnail != null && record.thumbnail!.isNotEmpty) {
       return Image.network(record.thumbnail!,
+          headers: imageHeaders(),
           fit: BoxFit.cover,
           // Grid tiles are ~110 dp: decoding the full screenshot here is a
           // guaranteed jank source while scrolling.

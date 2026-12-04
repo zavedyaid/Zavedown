@@ -52,6 +52,54 @@ void main() {
     expect(MediaSearch.parsePinterest('<html></html>', SearchKind.video), isEmpty);
   });
 
+  // HP tidak lagi mengunduh halaman 1,4 MB: mirror ZaveDown yang memangkasnya
+  // jadi JSON kecil. Bentuk jawabannya dipatok di sini.
+  test('mirror JSON keeps photo hits and drops entries without an image', () {
+    final hits = MediaSearch.parsePinterestMirror({
+      'hits': [
+        {
+          'title': 'kucing lucu',
+          'page': 'https://www.pinterest.com/pin/1/',
+          'image': 'https://i.pinimg.com/originals/x.jpg',
+          'thumb': 'https://i.pinimg.com/474x/x.jpg',
+          'video': null,
+        },
+        {'title': 'tanpa gambar', 'page': 'https://www.pinterest.com/pin/2/'},
+      ],
+    }, 'photo');
+
+    expect(hits, hasLength(1));
+    expect(hits.single.kind, SearchKind.photo);
+    expect(hits.single.title, 'kucing lucu');
+    expect(hits.single.url, 'https://www.pinterest.com/pin/1/');
+    expect(hits.single.directUrl, 'https://i.pinimg.com/originals/x.jpg');
+    expect(hits.single.thumb, 'https://i.pinimg.com/474x/x.jpg');
+  });
+
+  test('mirror JSON video hits use the MP4 and fall back to the cover', () {
+    final hits = MediaSearch.parsePinterestMirror({
+      'hits': [
+        {
+          'title': 'klip',
+          'page': 'https://www.pinterest.com/pin/3/',
+          'thumb': 'https://i.pinimg.com/474x/y.jpg',
+          'video': 'https://v1.pinimg.com/videos/y.mp4',
+        },
+      ],
+    }, 'video');
+
+    expect(hits, hasLength(1));
+    expect(hits.single.kind, SearchKind.video);
+    expect(hits.single.directUrl, 'https://v1.pinimg.com/videos/y.mp4');
+    expect(hits.single.thumb, 'https://i.pinimg.com/474x/y.jpg');
+  });
+
+  test('mirror answers that are not JSON yield nothing instead of throwing', () {
+    expect(MediaSearch.parsePinterestMirror(null, 'photo'), isEmpty);
+    expect(MediaSearch.parsePinterestMirror('<html>404</html>', 'photo'), isEmpty);
+    expect(MediaSearch.parsePinterestMirror({'hits': 'no'}, 'video'), isEmpty);
+  });
+
   test('filters map to the sources that can answer anonymously', () {
     expect(SearchPlatform.all.allows('pinterest'), isTrue);
     expect(SearchPlatform.tiktok.allows('youtube'), isFalse);
