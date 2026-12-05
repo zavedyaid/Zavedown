@@ -16,12 +16,14 @@ import '../services/history_store.dart';
 import '../services/http_client.dart';
 import '../services/link_tools.dart';
 import '../services/platform.dart';
+import '../services/promo.dart';
 import '../services/providers/provider.dart';
 import '../services/share_intake.dart';
 import '../services/storage.dart';
 import '../services/updater.dart';
 import '../widgets/howto.dart';
 import '../widgets/permissions.dart';
+import '../widgets/promo_carousel.dart';
 import 'about_screen.dart';
 import 'backup_screen.dart';
 import 'bulk_rename_screen.dart';
@@ -76,6 +78,9 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   /// Status mirror (dicek dari /healthz). null = belum tahu.
   bool? _serverOk;
   String? _serverVersion;
+
+  /// Iklan slide dari server (`/promo.json`); kosong = tidak ditampilkan.
+  List<PromoSlide> _promos = const [];
   int? _serverLatencyMs;
   DateTime? _serverCheckedAt;
 
@@ -107,6 +112,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   void initState() {
     super.initState();
     _history = widget.config.history;
+    _loadPromos();
     WidgetsBinding.instance.addObserver(this);
     ShareIntake.listen(onText: _handleSharedText, onShortcut: _handleShortcut);
     ShareIntake.take().then((pending) {
@@ -187,11 +193,41 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     }
   }
 
+  /// Iklan slide: dimuat dari cache/server sekali saat buka, di-refresh saat
+  /// tarik-untuk-menyegarkan. Server bisa menambah iklan tanpa rilis APK.
+  Future<void> _loadPromos({bool refresh = false}) async {
+    final slides = refresh
+        ? await PromoFeed.refresh(widget.config.prefs)
+        : await PromoFeed.load(widget.config.prefs);
+    if (!mounted) return;
+    setState(() => _promos = slides);
+  }
+
+  Future<void> _openPromo(PromoSlide slide) async {
+    final ok = await launchUrl(Uri.parse(slide.url),
+        mode: LaunchMode.externalApplication);
+    if (!ok && mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Tidak bisa membuka ${Uri.parse(slide.url).host}')),
+      );
+    }
+  }
+
+  /// Tutup satu iklan (30 hari); sisanya tetap bergeser.
+  Future<void> _dismissPromo(PromoSlide slide) async {
+    await PromoFeed.dismiss(widget.config.prefs, slide.id);
+    if (!mounted) return;
+    setState(() {
+      _promos = _promos.where((p) => p.id != slide.id).toList();
+    });
+  }
+
   /// Tarik-untuk-menyegarkan: cek mirror + update tanpa menutup app.
   Future<void> _refresh() async {
     await Future.wait([
       _checkServer(),
       _checkClipboard(),
+      _loadPromos(refresh: true),
       checkAndPromptUpdate(context, widget.config),
     ]);
     if (!mounted) return;
@@ -585,6 +621,14 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                         _hero(dark),
                         const SizedBox(height: 14),
                         _statusBar(dark),
+                        if (_promos.isNotEmpty) ...[
+                          const SizedBox(height: 14),
+                          PromoCarousel(
+                            slides: _promos,
+                            onOpen: _openPromo,
+                            onDismiss: _dismissPromo,
+                          ),
+                        ],
                         const SizedBox(height: 12),
                         _queueBanner(dark),
                         const SizedBox(height: 18),

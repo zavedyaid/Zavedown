@@ -359,6 +359,27 @@ async function handle(req, res) {
     return;
   }
 
+  // Iklan slide di beranda app (lib/widgets/promo_carousel.dart). Sengaja file
+  // JSON terpisah: promo baru cukup diedit di sini + restart, tanpa rilis APK.
+  if (p === '/promo.json') {
+    try {
+      const body = await fsp.readFile(path.join(__dirname, 'promo.json'));
+      res.writeHead(200, {
+        'Content-Type': 'application/json; charset=utf-8',
+        'Cache-Control': 'public, max-age=300',
+        'Access-Control-Allow-Origin': '*',
+      });
+      if (method === 'HEAD') res.end();
+      else res.end(body);
+    } catch (err) {
+      // App punya daftar cadangan sendiri; 503 bikin dia tetap jalan.
+      res
+        .writeHead(503, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' })
+        .end(JSON.stringify({ slides: [], error: 'promo tidak tersedia' }));
+    }
+    return;
+  }
+
   const apk = p.match(/^\/apk\/([A-Za-z0-9._-]+)$/);
   if (apk) {
     // Accepts both `/apk/arm64-v8a` (what the manifest advertises) and

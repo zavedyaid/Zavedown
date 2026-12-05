@@ -1,0 +1,72 @@
+{
+  "updated": "2026-12-05",
+  "note": "Iklan/slide promo di beranda app ZaveDown. Tambah slide baru di sini, restart zavedown-web — app langsung menampilkannya tanpa rilis APK baru. Field: id (unik), tag, title, body, cta, url, color (hex), icon (lihat lib/services/promo.dart), active, until (opsional, ISO date).",
+  "slides": [
+    {
+      "id": "lirikvid",
+      "tag": "BARU",
+      "title": "STUDIO LIRIK",
+      "body": "Upload lagu, pilih potongan, jadi video lirik gaya editor kode. Render di server, langsung MP4.",
+      "cta": "Bikin video",
+      "url": "https://zavedown.zavedya.id/lirikvid/",
+      "color": "#7A5AF8",
+      "icon": "music",
+      "active": true
+    },
+    {
+      "id": "api",
+      "tag": "API",
+      "title": "ZAVEDYA API",
+      "body": "Downloader + lirik lewat API: TikTok, YouTube, Instagram, Pinterest. Key gratis 500 request/hari.",
+      "cta": "Coba API",
+      "url": "https://api.zavedya.id",
+      "color": "#2F6BFF",
+      "icon": "code",
+      "active": true
+    },
+    {
+      "id": "statushd",
+      "tag": "HD",
+      "title": "STATUS HD 1080p60",
+      "body": "Upload video ke web, render 60fps, hasilnya dikirim balik lewat bot WhatsApp.",
+      "cta": "Render sekarang",
+      "url": "https://zavedown.zavedya.id/statushd",
+      "color": "#2E9E6B",
+      "icon": "hd",
+      "active": true
+    },
+    {
+      "id": "am",
+      "tag": "PRESET",
+      "title": "AM PANEL",
+      "body": "Preset Alight Motion siap pakai, akun panel, dan preset XML — tinggal unduh lalu impor.",
+      "cta": "Buka panel",
+      "url": "https://am.zavedya.id",
+      "color": "#E2762D",
+      "icon": "movie",
+      "active": true
+    },
+    {
+      "id": "bot",
+      "tag": "BOT",
+      "title": "BOT WHATSAPP",
+      "body": "Status HD, stiker, dan kartu profil langsung dari chat — tanpa buka app.",
+      "cta": "Chat bot",
+      "url": "https://wa.me/6284899084251",
+      "color": "#128A4B",
+      "icon": "chat",
+      "active": true
+    },
+    {
+      "id": "app",
+      "tag": "APP",
+      "title": "BAGIKAN ZAVEDOWN",
+      "body": "Semua alat downloader dalam satu app. Update otomatis, delta-nya cuma ±0,3 MB.",
+      "cta": "Halaman unduh",
+      "url": "https://zavedown.zavedya.id",
+      "color": "#F02719",
+      "icon": "download",
+      "active": true
+    }
+  ]
+}
