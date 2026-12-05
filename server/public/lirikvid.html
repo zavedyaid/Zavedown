@@ -69,9 +69,22 @@
     </div>
   </header>
 
+  <!-- 0. cari lagu tanpa upload -->
+  <div class="card">
+    <h2>0 · Cari lagu — tanpa upload</h2>
+    <div class="row">
+      <div>
+        <input id="findQ" type="text" placeholder="Judul lagu + artis, atau link YouTube" />
+      </div>
+    </div>
+    <button id="findGo" style="margin-top:10px">Cari & ambil lirik otomatis</button>
+    <div class="mini" id="findInfo">Audio diunduh server dari YouTube, lirik sinkron dari LRCLIB (cadangan: transcript YouTube).</div>
+    <div class="badge hide" id="songInfo"></div>
+  </div>
+
   <!-- 1. audio -->
   <div class="card">
-    <h2>1 · Lagu</h2>
+    <h2>1 · Atau pakai file sendiri</h2>
     <div id="drop" class="drop">Ketuk untuk pilih audio (mp3 / wav / m4a)<br><span style="font-size:11px">maks 32 MB</span></div>
     <input id="file" type="file" accept="audio/*,video/mp4" class="hide" />
     <div id="fileInfo" class="file hide"></div>
@@ -108,7 +121,8 @@
 6.5 | Looking back on the things I've done
 8.9 | I was trying to be someone"></textarea>
     <div class="row" style="margin-top:8px">
-      <button class="ghost" id="spread" style="margin:0">Bagi rata otomatis</button>
+      <button class="ghost" id="refill" style="margin:0">Lirik otomatis</button>
+      <button class="ghost" id="spread" style="margin:0">Bagi rata</button>
       <button class="ghost" id="clear" style="margin:0">Kosongkan</button>
     </div>
     <div class="mini" id="lyricInfo">0 baris</div>
@@ -168,7 +182,65 @@
 
 <script>
 const $ = (id) => document.getElementById(id);
-const state = { code: null, duration: 0, name: '', timer: 0 };
+const state = { code: null, duration: 0, name: '', timer: 0, absLyrics: [], songTitle: '', artist: '', lyricTouched: false };
+
+function fileSlug(text) {
+  const base = String(text || 'lirik').toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
+  return `${base || 'lirik'}.ts`;
+}
+
+/// Isi kotak lirik dari lirik absolut (hasil /api/find) untuk potongan aktif.
+function fillFromAbs() {
+  const s = Number($('start').value) || 0;
+  const d = Number($('dur').value) || 0;
+  const rows = (state.absLyrics || [])
+    .filter((l) => l.t >= s - 0.25 && l.t <= s + d + 0.25)
+    .map((l) => `${Math.max(0, l.t - s).toFixed(2)} | ${l.text}`);
+  if (rows.length) $('lyrics').value = rows.join('\n');
+  state.lyricTouched = false;
+  refreshLyricInfo();
+}
+
+/// Tampilkan sesi (dari cari lagu maupun upload) di semua kartu.
+function applySession(data, { keepLyrics = false } = {}) {
+  state.code = data.code;
+  state.duration = data.duration;
+  state.name = data.name || 'lagu';
+  state.songTitle = data.songTitle || data.title || '';
+  state.artist = data.artist || '';
+  state.absLyrics = Array.isArray(data.lyrics) ? data.lyrics : [];
+
+  $('fileInfo').className = 'file';
+  $('fileInfo').innerHTML = `<span class="pill">${fmt(data.duration)}</span><b>${state.name}</b>`;
+  $('drop').className = 'drop hide';
+  $('player').src = `/lirikvid/api/audio?code=${data.code}`;
+  $('audioWrap').className = '';
+  $('segCard').className = 'card';
+  $('lirikCard').className = 'card';
+  $('optCard').className = 'card';
+  $('outCard').className = 'card hide';
+
+  const maxDur = Math.min(data.maxSeconds || 90, data.duration);
+  $('dur').max = String(Math.floor(maxDur));
+  if (Number($('dur').value) > maxDur - 1) $('dur').value = String(Math.min(20, Math.floor(maxDur)));
+  $('start').max = String(Math.max(0, data.duration - 3));
+
+  if (state.songTitle) $('title').value = fileSlug(state.songTitle);
+  if (state.artist) $('artist').value = state.artist;
+
+  // Mulai potongan di baris lirik pertama biar tidak dapat intro kosong.
+  if (state.absLyrics.length) {
+    const first = state.absLyrics[0].t || 0;
+    const start = Math.max(0, first > 2 ? first - 1 : 0);
+    const maxStart = Math.max(0, data.duration - (Number($('dur').value) || 20));
+    $('start').value = Math.min(start, maxStart).toFixed(1);
+  }
+
+  updateRange();
+  if (!keepLyrics && state.absLyrics.length) fillFromAbs();
+  else refreshLyricInfo();
+}
 
 const fmt = (s) => {
   s = Math.max(0, Number(s) || 0);
@@ -231,29 +303,44 @@ $('file').addEventListener('change', async (e) => {
     });
     const data = await res.json().catch(() => ({}));
     if (!res.ok) throw new Error(data.error || 'Upload gagal');
-    state.code = data.code;
-    state.duration = data.duration;
     state.name = f.name;
-
-    $('fileInfo').className = 'file';
-    $('fileInfo').innerHTML = `<span class="pill">${fmt(data.duration)}</span><b>${f.name}</b>`;
-    $('drop').className = 'drop hide';
-    $('player').src = `/lirikvid/api/audio?code=${data.code}`;
-    $('audioWrap').className = '';
-    $('segCard').className = 'card';
-    $('lirikCard').className = 'card';
-    $('optCard').className = 'card';
-
-    const maxDur = Math.min(data.maxSeconds, data.duration);
-    $('dur').max = String(Math.floor(maxDur));
-    if (Number($('dur').value) > maxDur - 1) $('dur').value = String(Math.min(20, Math.floor(maxDur)));
-    $('start').max = String(Math.max(0, data.duration - 3));
-    updateRange();
-    refreshLyricInfo();
+    state.absLyrics = [];
+    applySession({ ...data, name: f.name }, { keepLyrics: true });
   } catch (err) {
     $('drop').textContent = 'Ketuk untuk pilih audio (mp3 / wav / m4a)';
     showErr(err.message);
   }
+});
+
+// ---------------------------------------------------------------- cari lagu
+$('findGo').addEventListener('click', async () => {
+  const q = $('findQ').value.trim();
+  if (!q) return;
+  showErr('');
+  $('findGo').disabled = true;
+  $('songInfo').className = 'badge hide';
+  $('findInfo').textContent = 'Mencari lagu + mengunduh audio… bisa 10–60 detik.';
+  try {
+    const res = await fetch('/lirikvid/api/find', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ q }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.error || 'Lagu tidak ketemu');
+    applySession(data);
+    $('findInfo').textContent = `${data.lyrics.length} baris lirik · ${data.synced ? 'timestamp sinkron' : 'dibagi rata'} · ${data.lyricsSource}`;
+    $('songInfo').className = 'badge';
+    $('songInfo').textContent = `${data.artist ? data.artist + ' — ' : ''}${data.songTitle} · ${fmt(data.duration)}`;
+  } catch (err) {
+    $('findInfo').textContent = 'Gagal: ' + err.message;
+  } finally {
+    $('findGo').disabled = false;
+  }
+});
+
+$('findQ').addEventListener('keydown', (e) => {
+  if (e.key === 'Enter') $('findGo').click();
 });
 
 function updateRange() {
@@ -265,8 +352,21 @@ function updateRange() {
   $('playSeg').className = state.code ? 'ghost' : 'ghost hide';
 }
 
-['start', 'dur'].forEach((id) => $(id).addEventListener('input', () => { updateRange(); refreshLyricInfo(); }));
-$('lyrics').addEventListener('input', refreshLyricInfo);
+['start', 'dur'].forEach((id) => $(id).addEventListener('input', () => {
+  updateRange();
+  if (!state.lyricTouched && state.absLyrics.length) fillFromAbs();
+  else refreshLyricInfo();
+}));
+$('lyrics').addEventListener('input', () => {
+  state.lyricTouched = true;
+  refreshLyricInfo();
+});
+
+$('refill').addEventListener('click', () => {
+  if (!state.absLyrics.length) return showErr('Cari lagu dulu — lirik otomatis butuh sumber lirik.');
+  showErr('');
+  fillFromAbs();
+});
 
 $('playSeg').addEventListener('click', () => {
   const p = $('player');

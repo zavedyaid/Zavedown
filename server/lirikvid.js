@@ -516,6 +516,261 @@ function result(req, res, url) {
   streamFile(req, res, file, { download: url.searchParams.get('download') === '1' });
 }
 
+// ------------------------------------------------------- cari lagu + lirik
+//
+// Alur tanpa upload: user cuma nulis judul lagu atau tempel link YouTube.
+// Server yang (1) cari videonya lewat yt-dlp, (2) unduh audionya, dan
+// (3) ambil lirik sinkron dari LRCLIB (fallback: auto-caption YouTube).
+// Hasilnya sesi render yang sama dengan jalur upload — app tinggal pilih
+// potongan lalu render.
+
+const YTDLP = [
+  process.env.YTDLP,
+  '/root/.hermes/tools/python-3.14.9+20261021-linux-x64/bin/yt-dlp',
+  '/usr/local/bin/yt-dlp',
+  '/usr/bin/yt-dlp',
+].find((p) => p && fs.existsSync(p)) || 'yt-dlp';
+
+const FIND_TIMEOUT = 180 * 1000;
+
+function runYtdlp(args, timeout = FIND_TIMEOUT) {
+  return new Promise((resolve, reject) => {
+    execFile(YTDLP, args, { maxBuffer: 64 * 1024 * 1024, timeout }, (err, stdout, stderr) => {
+      if (err) {
+        const raw = String(stderr || err.message || '').trim();
+        const last = raw.split('\n').map((l) => l.trim()).filter(Boolean).pop();
+        return reject(Object.assign(
+          new Error(last ? last.replace(/^ERROR:\s*/i, '').slice(0, 200) : 'yt-dlp gagal'),
+          { status: 502 },
+        ));
+      }
+      resolve(String(stdout || ''));
+    });
+  });
+}
+
+function cleanSongTitle(raw) {
+  return String(raw || '')
+    .replace(/\[[^\]]*\]/g, ' ')
+    .replace(/\([^)]*\)/g, ' ')
+    .replace(/\b(official|music|video|audio|lyrics?|lyric\s+video|visuali[sz]er|m\/v|mv|hd|hq|4k|8k|explicit|remaster(ed)?|performance|color\s+coded)\b/gi, ' ')
+    .replace(/[|_]+/g, ' ')
+    .replace(/\s+-\s+Topic$/i, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+/** "Artist - Judul (Official Video)" -> { artist, track }. */
+function splitArtistTrack(rawTitle, uploader) {
+  const clean = cleanSongTitle(rawTitle);
+  const m = /^(.{2,60}?)\s+[-–—]\s+(.{2,90})$/.exec(clean);
+  if (m) return { artist: m[1].trim(), track: m[2].trim() };
+  const up = cleanSongTitle(String(uploader || ''))
+    .replace(/VEVO$/i, '')
+    .replace(/\s*-\s*Topic$/i, '')
+    .trim();
+  return { artist: up, track: clean };
+}
+
+function parseLrc(text) {
+  const out = [];
+  for (const raw of String(text || '').split('\n')) {
+    const m = /^\[(\d{1,2}):(\d{2}(?:[.:]\d{1,3})?)\]\s*(.*)$/.exec(raw.trim());
+    if (!m) continue;
+    const t = Number(m[1]) * 60 + Number(String(m[2]).replace(':', '.'));
+    const txt = m[3].replace(/<\d{1,2}:\d{2}(?:[.:]\d{1,3})?>/g, '').trim();
+    if (!txt || /^[[(].*[\])]$/.test(txt)) continue;
+    out.push({ t: Math.max(0, Math.round(t * 100) / 100), text: txt });
+  }
+  out.sort((a, b) => a.t - b.t);
+  const seen = new Set();
+  return out.filter((l) => {
+    const key = `${l.t}|${l.text.toLowerCase()}`;
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+}
+
+const lrclibHttp = (url) => fetch(url, {
+  headers: { 'User-Agent': 'ZaveDown/1.0 (lirikvid)' },
+  signal: AbortSignal.timeout(20000),
+}).then((r) => (r.ok ? r.json() : null)).catch(() => null);
+
+async function lrclibLyrics(artist, track, wantDuration) {
+  const attempts = [];
+  if (artist && track) attempts.push({ track_name: track, artist_name: artist });
+  if (artist) attempts.push({ q: `${artist} ${track}`.trim() });
+  attempts.push({ q: track });
+
+  for (const params of attempts) {
+    const list = await lrclibHttp(`https://lrclib.net/api/search?${new URLSearchParams(params)}`);
+    if (!Array.isArray(list) || !list.length) continue;
+    const ranked = list
+      .filter((e) => e && !e.instrumental && (e.syncedLyrics || e.plainLyrics))
+      .map((e) => {
+        const diff = wantDuration ? Math.abs((Number(e.duration) || 0) - wantDuration) : 0;
+        let score = e.syncedLyrics ? 60 : 10;
+        if (!wantDuration) score += 5;
+        else if (diff <= 3) score += 30;
+        else if (diff <= 10) score += 18;
+        else if (diff <= 25) score += 6;
+        if (/official|lyrics|audio/i.test(String(e.trackName || ''))) score += 2;
+        return { entry: e, score };
+      })
+      .sort((a, b) => b.score - a.score);
+    const best = ranked[0]?.entry;
+    if (!best) continue;
+    if (best.syncedLyrics) {
+      const lines = parseLrc(best.syncedLyrics);
+      if (lines.length) return { synced: true, lines, recordId: best.id };
+    }
+    const plain = String(best.plainLyrics || '')
+      .split('\n').map((l) => l.trim()).filter(Boolean);
+    if (plain.length) return { synced: false, lines: plain, recordId: best.id };
+  }
+  return null;
+}
+
+/** Auto-caption YouTube sebagai cadangan kalau LRCLIB tidak punya lagunya. */
+async function captionLyrics(dir, pageUrl) {
+  try {
+    await runYtdlp([
+      '--no-playlist', '--skip-download', '--write-auto-subs',
+      '--sub-langs', 'en.*,id.*', '--sub-format', 'vtt',
+      '-o', path.join(dir, 'cap.%(ext)s'), pageUrl,
+    ], 90000);
+  } catch {
+    return null;
+  }
+  let files = [];
+  try {
+    files = fs.readdirSync(dir).filter((f) => /^cap\..*\.vtt$/i.test(f));
+  } catch {
+    return null;
+  }
+  if (!files.length) return null;
+  const text = fs.readFileSync(path.join(dir, files[0]), 'utf8');
+  const lines = [];
+  const blocks = text.split(/\n{2,}/);
+  for (const block of blocks) {
+    const rows = block.split('\n').map((l) => l.trim()).filter(Boolean);
+    const timeRow = rows.find((l) => l.includes('-->'));
+    if (!timeRow) continue;
+    const start = /^(\d{2}):(\d{2}):(\d{2})[.,](\d{3})/.exec(timeRow);
+    if (!start) continue;
+    const t = Number(start[1]) * 3600 + Number(start[2]) * 60 + Number(start[3]) + Number(start[4]) / 1000;
+    const body = rows.slice(rows.indexOf(timeRow) + 1).join(' ').replace(/<[^>]+>/g, '').trim();
+    if (!body) continue;
+    if (lines.length && lines[lines.length - 1].text === body) continue;
+    lines.push({ t: Math.round(t * 100) / 100, text: body });
+  }
+  return lines.length >= 3 ? { synced: true, lines, source: 'youtube-caption' } : null;
+}
+
+async function findSong(req, res) {
+  const body = await readBody(req, 64 * 1024).catch(() => null);
+  let payload = {};
+  try {
+    payload = JSON.parse(String(body || '{}'));
+  } catch {
+    return json(res, 400, { error: 'JSON tidak valid' });
+  }
+
+  const q = String(payload.q || '').trim().slice(0, 300);
+  if (q.length < 2) return json(res, 400, { error: 'Tulis judul lagu atau link YouTube' });
+  if (/^https?:\/\//i.test(q) && !/youtu\.?be|youtube\.com|music\.youtube\.com/i.test(q)) {
+    return json(res, 400, { error: 'Link harus YouTube' });
+  }
+
+  pruneOld();
+  const code = newCode();
+  const dir = path.join(SPOOL, code);
+  await fsp.mkdir(dir, { recursive: true });
+
+  try {
+    const target = /^https?:\/\//i.test(q) ? q : `ytsearch1:${q}`;
+    const raw = await runYtdlp(['--no-playlist', '--no-warnings', '-J', '--skip-download', target], 90000);
+    const info = JSON.parse(raw);
+    const meta = Array.isArray(info.entries) ? info.entries[0] : info;
+    if (!meta || !meta.id) throw Object.assign(new Error('Lagu tidak ditemukan di YouTube'), { status: 404 });
+
+    const pageUrl = meta.webpage_url || `https://www.youtube.com/watch?v=${meta.id}`;
+    const ytDuration = Number(meta.duration) || 0;
+    const { artist, track } = splitArtistTrack(meta.title, meta.uploader || meta.channel);
+    log('find', code, 'yt', meta.id, `${track} — ${artist}`);
+
+    await runYtdlp([
+      '--no-playlist', '--no-warnings', '-f', 'bestaudio',
+      '-x', '--audio-format', 'mp3', '--audio-quality', '5',
+      '-o', path.join(dir, 'src.%(ext)s'), pageUrl,
+    ], 240000);
+
+    const source = path.join(dir, 'src.mp3');
+    if (!fs.existsSync(source)) throw Object.assign(new Error('Audio gagal diunduh'), { status: 502 });
+    const bytes = fs.statSync(source).size;
+    if (bytes > MAX_BYTES) throw Object.assign(new Error('Audio lagu terlalu besar'), { status: 413 });
+
+    const probed = await probeAudio(source);
+    const duration = probed?.duration || ytDuration;
+    if (!probed?.hasAudio || !duration) throw Object.assign(new Error('Audio tidak bisa dibaca'), { status: 422 });
+
+    // Nama file sesi disamakan dengan jalur upload (audio.bin) supaya render,
+    // stream audio, dan status memakai sumber yang sama.
+    await fsp.rename(source, SOURCE(dir));
+
+    let lyrics = await lrclibLyrics(artist, track, ytDuration || duration);
+    if (!lyrics) lyrics = await captionLyrics(dir, pageUrl);
+    if (!lyrics) lyrics = { synced: false, lines: [], source: 'none' };
+
+    // Lirik tanpa timestamp dibagi rata biar tetap bisa dirender.
+    if (!lyrics.synced && lyrics.lines.length) {
+      const lead = 1.0;
+      const span = Math.max(2, duration - lead - 2);
+      lyrics.lines = lyrics.lines.map((text, i) => ({
+        t: Math.round((lead + (span * i) / lyrics.lines.length) * 100) / 100,
+        text: String(text),
+      }));
+    }
+
+    const session = {
+      code,
+      name: `${artist || 'lagu'} - ${track || 'lagu'}.mp3`.slice(0, 80),
+      createdAt: new Date().toISOString(),
+      duration,
+      size: bytes,
+      codec: probed.codec,
+      sampleRate: probed.sampleRate,
+      channels: probed.channels,
+      origin: pageUrl,
+      songTitle: track,
+      artist,
+      thumbnail: meta.thumbnail || (Array.isArray(meta.thumbnails) ? meta.thumbnails.at(-1)?.url : null),
+      lyricsSource: lyrics.source || (lyrics.synced ? 'lrclib' : 'lrclib-plain'),
+    };
+    writeJson(path.join(dir, 'session.json'), session);
+    writeJson(path.join(dir, 'lyrics.json'), {
+      synced: lyrics.synced,
+      syncedAt: new Date().toISOString(),
+      lines: lyrics.lines,
+    });
+
+    log('find', code, 'ok', `${duration.toFixed(1)}s`, `${lyrics.lines.length} baris`, session.lyricsSource);
+    json(res, 200, {
+      ...session,
+      minSeconds: MIN_SECONDS,
+      maxSeconds: MAX_SECONDS,
+      qualities: Object.entries(QUALITIES).map(([key, v]) => ({ key, label: v.label })),
+      synced: !!lyrics.synced,
+      lyrics: lyrics.lines,
+    });
+  } catch (err) {
+    await fsp.rm(dir, { recursive: true, force: true }).catch(() => {});
+    log('find', code, 'gagal', err.message);
+    json(res, err.status || 500, { error: err.message || 'Gagal mencari lagu' });
+  }
+}
+
 /** true kalau request ini milik studio lirik (sudah dijawab). */
 async function handle(req, res, url) {
   const p = url.pathname;
@@ -545,6 +800,11 @@ async function handle(req, res, url) {
     if (p === `${PREFIX}/api/upload`) {
       if (method !== 'POST') { json(res, 405, { error: 'POST dulu' }); return true; }
       await upload(req, res);
+      return true;
+    }
+    if (p === `${PREFIX}/api/find`) {
+      if (method !== 'POST') { json(res, 405, { error: 'POST dulu' }); return true; }
+      await findSong(req, res);
       return true;
     }
     if (p === `${PREFIX}/api/render`) {
