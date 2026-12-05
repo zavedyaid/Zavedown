@@ -1,71 +1,51 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:zavedown/services/lirik_vid.dart';
 
-/// Potongan asli caption otomatis YouTube (`WEBVTT` dari Invidious) untuk video
-/// lirik Bernadya — bentuknya bergulir: cue baru mengulang baris sebelumnya
-/// sebelum menambah baris berikutnya.
-const _vtt = '''WEBVTT
-Kind: captions
-Language: id
-
-00:00:07.190 --> 00:00:11.190
-[Musik]
-
-00:00:11.200 --> 00:00:15.230
-persis<00:00:11.880><c> setahun</c><00:00:12.759><c> yang</c><00:00:13.120><c> lalu</c>
-
-00:00:15.230 --> 00:00:15.240
-persis setahun yang lalu
-
-00:00:15.240 --> 00:00:21.509
-persis setahun yang lalu
-dari<00:00:15.960><c> yang</c><00:00:16.199><c> tak</c><00:00:17.119><c> ditakdirkan</c>
-
-00:00:21.509 --> 00:00:25.870
-untukku<00:00:22.519><c> Yang</c><00:00:22.840><c> kuingat</c>
-''';
+/// Jawaban asli `POST /lirikvid/api/find` (diringkas) untuk Bernadya —
+/// server yang mencari lagu, mengunduh audio, dan mengambilkan liriknya.
+const _findJson = {
+  'code': 'DMBWFG',
+  'name': 'Bernadya - Untungnya, Hidup Harus Tetap Berjalan.mp3',
+  'duration': 183.672,
+  'songTitle': 'Untungnya, Hidup Harus Tetap Berjalan',
+  'artist': 'Bernadya',
+  'thumbnail': 'https://i.ytimg.com/vi/HB8vftGxsIc/maxresdefault.jpg',
+  'lyricsSource': 'lrclib',
+  'synced': true,
+  'lyrics': [
+    {'t': 12.02, 'text': 'Persis setahun yang lalu'},
+    {'t': 14.65, 'text': '  Ku dijauhkan dari yang tak ditakdirkan untukku '},
+    {'t': 23.91, 'text': ''},
+    {'t': 26.55, 'text': 'Yang kulakukan hanya menggerutu angkuh'},
+  ],
+};
 
 void main() {
-  group('parseWebVtt', () {
-    test('membuang [Musik] dan baris gulir yang berulang', () {
-      final lines = LirikVid.parseWebVtt(_vtt);
-      expect(lines.map((l) => l.text).toList(), [
-        'persis setahun yang lalu',
-        'dari yang tak ditakdirkan',
-        'untukku Yang kuingat',
-      ]);
-      expect(lines[0].t, closeTo(11.2, 0.01));
-      expect(lines[1].t, closeTo(15.24, 0.01));
-      expect(lines[2].t, closeTo(21.51, 0.01));
+  group('LirikFound.fromJson', () {
+    test('membaca sesi + lirik dari server, membuang baris kosong', () {
+      final found = LirikFound.fromJson(_findJson);
+      expect(found.code, 'DMBWFG');
+      expect(found.title, 'Untungnya, Hidup Harus Tetap Berjalan');
+      expect(found.artist, 'Bernadya');
+      expect(found.duration, closeTo(183.67, 0.01));
+      expect(found.lyricSource, 'lrclib');
+      expect(found.synced, isTrue);
+      expect(found.lines.length, 3);
+      expect(found.lines[1].text,
+          'Ku dijauhkan dari yang tak ditakdirkan untukku');
+      expect(found.hasLyrics, isTrue);
     });
 
-    test('tag <c> dan entitas HTML dibersihkan', () {
-      final lines = LirikVid.parseWebVtt('''
-WEBVTT
-
-00:00:01.000 --> 00:00:02.000
-Tom &amp; Jerry<00:01.500><c> &#39;ok&#39;</c>
-''');
-      expect(lines.single.text, "Tom & Jerry 'ok'");
-    });
-
-    test('VTT tanpa cue menghasilkan daftar kosong', () {
-      expect(LirikVid.parseWebVtt('WEBVTT\n\n'), isEmpty);
-    });
-  });
-
-  group('parseLrc', () {
-    test('mengambil waktu + teks, membuang metadata', () {
-      final lines = LirikVid.parseLrc('''
-[ar:Backstreet Boys]
-[ti:Shape of My Heart]
-[00:01.90] Now let me show you the shape of my heart
-[00:05,25] Looking back on the things I've done
-''');
-      expect(lines.length, 2);
-      expect(lines[0].t, closeTo(1.9, 0.01));
-      expect(lines[0].text, 'Now let me show you the shape of my heart');
-      expect(lines[1].t, closeTo(5.25, 0.01));
+    test('lagu tanpa lirik tetap jadi sesi yang bisa dirender manual', () {
+      final found = LirikFound.fromJson({
+        'code': 'ABCD',
+        'name': 'lagu.mp3',
+        'duration': 120,
+        'lyrics': <Object>[],
+      });
+      expect(found.hasLyrics, isFalse);
+      expect(found.lyricSource, 'none');
+      expect(found.title, 'lagu.mp3');
     });
   });
 
@@ -86,6 +66,10 @@ Tom &amp; Jerry<00:01.500><c> &#39;ok&#39;</c>
       final out = LirikVid.window(lines, 15.24, 10);
       expect(out.length, 2);
       expect(out.first.t, closeTo(0, 0.01));
+    });
+
+    test('potongan yang isinya kosong tidak memaksa render', () {
+      expect(LirikVid.window(lines, 40, 15), isEmpty);
     });
   });
 }

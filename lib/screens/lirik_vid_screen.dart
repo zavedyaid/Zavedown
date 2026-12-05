@@ -14,12 +14,13 @@ import '../services/http_client.dart';
 import '../services/lirik_vid.dart';
 import '../services/storage.dart';
 
-/// Studio Lirik — cari lagu, ambil liriknya dari transcript YouTube (sudah
-/// bertimestamp), pilih potongan, lalu render MP4 lirik di server mirror.
+/// Studio Lirik — cari lagu, server yang mengunduh audionya (yt-dlp) dan
+/// mengambil liriknya (lrclib, fallback transcript YouTube), lalu potongan yang
+/// dipilih di-render jadi MP4 9:16.
 ///
-/// Tidak ada upload manual: audio lagu diunduh langsung dari stream YouTube,
-/// dikirim ke server sekali per lagu, dan render berikutnya memakai sesi yang
-/// sama.
+/// Tidak ada upload dan tidak ada unduhan audio di HP: semua yang berat
+/// dikerjakan mirror. Potongan bisa didengarkan dulu lewat stream audio sesi
+/// sebelum render.
 class LirikVidScreen extends StatefulWidget {
   const LirikVidScreen({super.key});
 
@@ -28,22 +29,19 @@ class LirikVidScreen extends StatefulWidget {
 }
 
 class _LirikVidScreenState extends State<LirikVidScreen> {
-  final _vid = LirikVid();
+  final _vid = const LirikVid();
   final _query = TextEditingController();
 
   List<LirikCandidate> _results = const [];
   bool _searching = false;
 
-  LirikTrack? _track;
-  LirikSession? _session;
-  File? _audio;
+  LirikFound? _found;
 
   double _start = 0;
   int _length = 15;
   String _style = 'oled';
   String _quality = 'cepat';
   bool _threeD = false;
-  bool _useAlt = false;
 
   bool _busy = false;
   String _busyLabel = '';
@@ -52,10 +50,17 @@ class _LirikVidScreenState extends State<LirikVidScreen> {
 
   LirikJob? _job;
   Timer? _poll;
+
   String? _resultUrl;
   VideoPlayerController? _vc;
   String? _savedPath;
   bool _saving = false;
+
+  // Pratinjau audio potongan (stream dari server, bukan dari YouTube).
+  VideoPlayerController? _sound;
+  String? _soundCode;
+  bool _previewing = false;
+  Timer? _previewStop;
 
   static const _lengths = [10, 15, 20, 30, 45, 60, 90];
   static const _styles = {
@@ -68,7 +73,9 @@ class _LirikVidScreenState extends State<LirikVidScreen> {
   @override
   void dispose() {
     _poll?.cancel();
+    _previewStop?.cancel();
     _vc?.dispose();
+    _sound?.dispose();
     _query.dispose();
     super.dispose();
   }
@@ -84,10 +91,10 @@ class _LirikVidScreenState extends State<LirikVidScreen> {
       _results = const [];
     });
 
-    // Link YouTube ditempel langsung: tidak perlu cari, langsung siapkan.
+    // Link YouTube ditempel langsung: serahkan ke server, tidak perlu list.
     if (YoutubeIds.of(q) != null) {
       setState(() => _searching = false);
-      await _prepare(q, title: 'YouTube');
+      await _find(q);
       return;
     }
 
@@ -108,17 +115,16 @@ class _LirikVidScreenState extends State<LirikVidScreen> {
     }
   }
 
-  Future<void> _prepare(String url, {String title = ''}) async {
+  /// Serahkan ke server: cari video, unduh audionya, ambil lirik, balas sesi.
+  Future<void> _find(String query) async {
+    await _stopPreview();
     _poll?.cancel();
-    await _vc?.pause();
     setState(() {
       _busy = true;
-      _busyLabel = 'Mengambil audio & lirik…';
+      _busyLabel = 'Server mencari lagu + audio…';
       _progress = 0;
       _error = null;
-      _track = null;
-      _session = null;
-      _audio = null;
+      _found = null;
       _job = null;
       _resultUrl = null;
       _savedPath = null;
@@ -128,17 +134,16 @@ class _LirikVidScreenState extends State<LirikVidScreen> {
     _vc = null;
 
     try {
-      final track = await _vid.prepare(url);
+      final found = await _vid.find(query);
       if (!mounted) return;
       setState(() {
-        _track = track;
+        _found = found;
         _start = 0;
-        _useAlt = false;
-        _length = _defaultLength(track);
+        _length = _defaultLength(found);
         _busy = false;
-        if (!track.hasLyrics) {
-          _error = 'Video ini tidak punya transcript/lirik bertimestamp. '
-              'Coba video lirik lain.';
+        if (!found.hasLyrics) {
+          _error = 'Lirik tidak ditemukan untuk lagu ini. Coba link video lirik '
+              'yang lain.';
         }
       });
     } catch (e) {
@@ -150,40 +155,76 @@ class _LirikVidScreenState extends State<LirikVidScreen> {
     }
   }
 
-  int _defaultLength(LirikTrack track) {
-    final dur = track.duration;
+  int _defaultLength(LirikFound found) {
+    final dur = found.duration;
     if (dur <= 0) return 15;
-    return dur < 20 ? (dur < 10 ? dur : 10) : 15;
+    return dur < 20 ? (dur < 10 ? dur.ceil() : 10) : 15;
   }
 
-  /// Lirik yang sedang dipakai (transcript YouTube atau lrclib).
-  List<LirikLine> get _activeLines {
-    final track = _track;
-    if (track == null) return const [];
-    if (_useAlt && track.altLines.isNotEmpty) return track.altLines;
-    return track.lines;
+  // ── pratinjau audio ──────────────────────────────────────────────────────
+
+  Future<void> _togglePreview() async {
+    if (_previewing) {
+      await _stopPreview();
+      return;
+    }
+    final found = _found;
+    if (found == null) return;
+
+    setState(() => _previewing = true);
+    try {
+      if (_sound == null || _soundCode != found.code) {
+        await _sound?.dispose();
+        final sound = VideoPlayerController.networkUrl(
+          Uri.parse(_vid.audioUrl(found.code)),
+        );
+        await sound.initialize();
+        _sound = sound;
+        _soundCode = found.code;
+      }
+      final sound = _sound!;
+      await sound.seekTo(Duration(milliseconds: (_start * 1000).round()));
+      await sound.play();
+      _previewStop?.cancel();
+      _previewStop = Timer(Duration(seconds: _length), _stopPreview);
+    } catch (e) {
+      await _stopPreview();
+      if (!mounted) return;
+      setState(() => _error = 'Pratinjau audio gagal: $e');
+    }
+  }
+
+  Future<void> _stopPreview() async {
+    _previewStop?.cancel();
+    _previewStop = null;
+    final sound = _sound;
+    if (sound != null && sound.value.isInitialized) {
+      await sound.pause().catchError((_) {});
+    }
+    if (mounted && _previewing) setState(() => _previewing = false);
   }
 
   // ── render ───────────────────────────────────────────────────────────────
 
   double get _maxStart {
-    final dur = _track?.duration ?? 0;
+    final dur = _found?.duration ?? 0;
     if (dur <= 0) return 0;
     return (dur - _length).clamp(0, dur).toDouble();
   }
 
   Future<void> _render() async {
-    final track = _track;
-    if (track == null) return;
-    final lines = LirikVid.window(_activeLines, _start, _length);
+    final found = _found;
+    if (found == null) return;
+    final lines = LirikVid.window(found.lines, _start, _length);
     if (lines.isEmpty) {
       setState(() => _error = 'Tidak ada baris lirik di potongan ini — geser waktunya');
       return;
     }
 
+    await _stopPreview();
     setState(() {
       _busy = true;
-      _busyLabel = 'Menyiapkan audio…';
+      _busyLabel = 'Menyiapkan render…';
       _progress = 0;
       _error = null;
       _job = null;
@@ -192,45 +233,23 @@ class _LirikVidScreenState extends State<LirikVidScreen> {
     });
 
     try {
-      final audio = await _ensureAudio(track);
-      if (!mounted) return;
-      setState(() => _busyLabel = 'Mengirim audio ke server…');
-      var session = _session;
-      if (session == null) {
-        session = await _vid.upload(
-          audio,
-          onProgress: (p) => setState(() => _progress = 0.05 + p * 0.45),
-        );
-        _session = session;
-      }
-      if (!mounted) return;
-
-      // Durasi nyata dari server lebih akurat daripada metadata YouTube.
-      final realDur = session.duration;
-      if (realDur > 0 && _start + _length > realDur + 0.5) {
-        final fixed = (_start + _length - realDur).clamp(0, _start).toDouble();
-        _start = fixed;
-        if (_length > realDur) _length = realDur.floor();
-      }
-
-      setState(() {
-        _busyLabel = 'Render ${_length}s…';
-        _progress = 0.5;
-      });
       final job = await _vid.render(
-        code: session.code,
+        code: found.code,
         start: _start,
         duration: _length,
-        lines: LirikVid.window(_activeLines, _start, _length),
+        lines: lines,
         quality: _quality,
         style: _style,
         engine: _threeD ? 'vscode3d' : 'kode2d',
-        title: track.title,
-        artist: track.artist,
+        title: found.title,
+        artist: found.artist,
       );
       if (!mounted) return;
-      setState(() => _job = job);
-      _startPoll(session.code);
+      setState(() {
+        _job = job;
+        _busyLabel = 'Render ${_length}s…';
+      });
+      _startPoll(found.code);
     } catch (e) {
       if (!mounted) return;
       setState(() {
@@ -239,58 +258,6 @@ class _LirikVidScreenState extends State<LirikVidScreen> {
         _error = 'Render gagal: $e';
       });
     }
-  }
-
-  /// Unduh audio dari stream YouTube ke file temp, sekali per video.
-  Future<File> _ensureAudio(LirikTrack track) async {
-    final cached = _audio;
-    if (cached != null && cached.existsSync() && cached.lengthSync() > 20000) {
-      return cached;
-    }
-    final tmp = await getTemporaryDirectory();
-    final file = File('${tmp.path}/lirik-${track.videoId}.${track.audioExt}');
-    if (file.existsSync() && file.lengthSync() > 20000) {
-      _audio = file;
-      return file;
-    }
-
-    setState(() => _busyLabel = 'Mengunduh audio lagu…');
-    Future<http.StreamedResponse> open(String target) {
-      final req = http.Request('GET', Uri.parse(target));
-      req.headers
-        ..addAll(browserHeaders(extra: {'Accept': '*/*'}))
-        ..addAll(track.audioHeaders ?? const {});
-      return httpClient.send(req).timeout(const Duration(seconds: 45));
-    }
-
-    var res = await open(track.audioUrl);
-    if (res.statusCode != 200 && res.statusCode != 206) {
-      // googlevideo kadang menolak koneksi langsung; mirror mem-proxy sekali.
-      res = await open('$kZavedownWeb/stream?url=${Uri.encodeComponent(track.audioUrl)}');
-    }
-    if (res.statusCode != 200 && res.statusCode != 206) {
-      throw HttpError('Audio YouTube balas ${res.statusCode}', res.statusCode);
-    }
-    final total = res.contentLength ?? 0;
-    final sink = file.openWrite();
-    var received = 0;
-    try {
-      await for (final chunk in res.stream.timeout(const Duration(seconds: 60))) {
-        sink.add(chunk);
-        received += chunk.length;
-        if (!mounted) continue;
-        if (total > 0) {
-          final p = (received / total).clamp(0.0, 1.0) * 0.05;
-          if (p - _progress > 0.005) setState(() => _progress = p);
-        }
-      }
-      await sink.flush();
-    } finally {
-      await sink.close();
-    }
-    if (received <= 0) throw HttpError('Audio kosong');
-    _audio = file;
-    return file;
   }
 
   void _startPoll(String code) {
@@ -302,7 +269,7 @@ class _LirikVidScreenState extends State<LirikVidScreen> {
         setState(() {
           _job = job;
           if (job.busy) {
-            _progress = 0.5 + job.percent.clamp(0, 100) / 200;
+            _progress = (job.percent / 100).clamp(0.0, 1.0);
             _busyLabel = job.note.isEmpty ? 'Render…' : job.note;
           }
         });
@@ -451,7 +418,7 @@ class _LirikVidScreenState extends State<LirikVidScreen> {
                         const SizedBox(height: 8),
                       ],
                     ],
-                    if (_track != null) ...[
+                    if (_found != null) ...[
                       const SizedBox(height: 16),
                       _songCard(line, sub),
                       const SizedBox(height: 16),
@@ -515,8 +482,8 @@ class _LirikVidScreenState extends State<LirikVidScreen> {
           ),
           const SizedBox(height: 6),
           Text(
-            'Audio + lirik diambil otomatis dari YouTube (transcript), '
-            'jadi tidak ada upload file.',
+            'Server yang unduh audionya (scrape yt-dlp) dan ambil lirik '
+            'sinkronnya — HP tidak upload apa pun.',
             style: TextStyle(fontFamily: 'DMMono', fontSize: 10, height: 1.5, color: sub),
           ),
         ],
@@ -567,7 +534,7 @@ class _LirikVidScreenState extends State<LirikVidScreen> {
     return NeoCard(
       padding: const EdgeInsets.all(9),
       offset: ZavTheme.shadowBtn,
-      onTap: () => _prepare(hit.url, title: hit.title),
+      onTap: () => _find(hit.url),
       child: Row(
         children: [
           Container(
@@ -616,21 +583,35 @@ class _LirikVidScreenState extends State<LirikVidScreen> {
   }
 
   Widget _songCard(Color line, Color sub) {
-    final track = _track!;
-    final source = _useAlt && track.hasAlt ? track.altSource : track.lyricSource;
-    final sourceLabel = switch (source) {
+    final found = _found!;
+    final sourceLabel = switch (found.lyricSource) {
       'transcript' => 'TRANSCRIPT YOUTUBE',
       'lrclib' => 'LIRIK SINKRON (LRCLIB)',
+      'lrclib-plain' => 'LIRIK (TANPA TIMING)',
       _ => 'TANPA LIRIK',
     };
     return NeoCard(
-      child: Column(
+      child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Row(
-            children: [
-              Expanded(
-                child: Text(track.title,
+          if (found.thumbnail != null)
+            Container(
+              width: 58,
+              height: 58,
+              margin: const EdgeInsets.only(right: 10),
+              color: ZavColors.muted,
+              child: Image.network(
+                found.thumbnail!,
+                fit: BoxFit.cover,
+                headers: imageHeaders(),
+                errorBuilder: (_, _, _) => const Icon(Icons.music_note, size: 16),
+              ),
+            ),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(found.title,
                     maxLines: 2,
                     overflow: TextOverflow.ellipsis,
                     style: TextStyle(
@@ -638,39 +619,29 @@ class _LirikVidScreenState extends State<LirikVidScreen> {
                         fontSize: 16,
                         letterSpacing: 0.3,
                         color: line)),
-              ),
-              const SizedBox(width: 8),
-              NeoTag(label: sourceLabel, color: ZavColors.accent, textColor: Colors.white),
-            ],
-          ),
-          const SizedBox(height: 4),
-          Text(
-            [
-              if (track.artist.isNotEmpty) track.artist,
-              '${_activeLines.length} baris lirik',
-              if (track.duration > 0) _clock(track.duration),
-            ].join(' · '),
-            style: TextStyle(fontFamily: 'DMMono', fontSize: 10, color: sub),
-          ),
-          if (track.hasAlt) ...[
-            const SizedBox(height: 8),
-            Wrap(
-              spacing: 6,
-              children: [
-                _chip('Transcript video', !_useAlt, () => setState(() => _useAlt = false)),
-                _chip('Lirik lrclib', _useAlt, () => setState(() => _useAlt = true)),
+                const SizedBox(height: 4),
+                Text(
+                  [
+                    if (found.artist.isNotEmpty) found.artist,
+                    '${found.lines.length} baris lirik',
+                    if (found.duration > 0) _clock(found.duration.toInt()),
+                  ].join(' · '),
+                  style: TextStyle(fontFamily: 'DMMono', fontSize: 10, color: sub),
+                ),
+                const SizedBox(height: 6),
+                NeoTag(label: sourceLabel, color: ZavColors.accent, textColor: Colors.white),
               ],
             ),
-          ],
+          ),
         ],
       ),
     );
   }
 
   Widget _segmentCard(Color line, Color sub) {
-    final track = _track!;
+    final found = _found!;
     final maxStart = _maxStart;
-    final lines = LirikVid.window(_activeLines, _start, _length);
+    final lines = LirikVid.window(found.lines, _start, _length);
     return NeoCard(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -687,7 +658,7 @@ class _LirikVidScreenState extends State<LirikVidScreen> {
             '${lines.length} baris lirik',
             style: TextStyle(fontFamily: 'DMMono', fontSize: 10.5, color: sub),
           ),
-          if (track.duration > 0) ...[
+          if (found.duration > 0) ...[
             const SizedBox(height: 2),
             Slider(
               value: _start.clamp(0, maxStart == 0 ? 0.0 : maxStart),
@@ -697,9 +668,21 @@ class _LirikVidScreenState extends State<LirikVidScreen> {
               activeColor: ZavColors.accent,
               onChanged: maxStart == 0
                   ? null
-                  : (v) => setState(() => _start = (v * 2).round() / 2),
+                  : (v) {
+                      setState(() => _start = (v * 2).round() / 2);
+                      _stopPreview();
+                    },
             ),
           ],
+          const SizedBox(height: 6),
+          NeoButton(
+            label: _previewing ? 'STOP' : 'PUTAR POTONGAN',
+            icon: _previewing ? Icons.stop : Icons.play_arrow,
+            expand: true,
+            small: true,
+            onTap: _togglePreview,
+          ),
+          const SizedBox(height: 10),
           Text('DURASI',
               style: TextStyle(fontFamily: 'DMMono', fontSize: 9, letterSpacing: 0.6, color: sub)),
           const SizedBox(height: 6),
@@ -714,6 +697,7 @@ class _LirikVidScreenState extends State<LirikVidScreen> {
                     _length = len;
                     _start = _start.clamp(0, _maxStart).toDouble();
                   });
+                  _stopPreview();
                 }),
               _chip('3D 20s', _threeD, () {
                 setState(() {
@@ -721,6 +705,7 @@ class _LirikVidScreenState extends State<LirikVidScreen> {
                   _length = _length > 20 ? 20 : _length;
                   _start = _start.clamp(0, _maxStart).toDouble();
                 });
+                _stopPreview();
               }),
             ],
           ),
@@ -804,7 +789,7 @@ class _LirikVidScreenState extends State<LirikVidScreen> {
 
   Widget _renderCard(Color line, Color sub) {
     final job = _job;
-    final canRender = !_busy && _activeLines.isNotEmpty;
+    final canRender = !_busy && (_found?.hasLyrics ?? false);
     return NeoCard(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
