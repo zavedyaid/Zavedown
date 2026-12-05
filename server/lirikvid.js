@@ -273,7 +273,32 @@ function runRender(code, dir, spec) {
 
 // ---------------------------------------------------------------- handlers
 
+/** Buang job lama biar spool nggak menuhin disk (48 jam). */
+const JOB_TTL_MS = Number(process.env.LIRIKVID_TTL_HOURS || 48) * 3600 * 1000;
+function pruneOld() {
+  let entries = [];
+  try {
+    entries = fs.readdirSync(SPOOL);
+  } catch {
+    return;
+  }
+  const now = Date.now();
+  for (const code of entries) {
+    if (jobs.get(code)) continue;
+    const dir = path.join(SPOOL, code);
+    try {
+      const st = fs.statSync(dir);
+      if (st.isDirectory() && now - st.mtimeMs > JOB_TTL_MS) {
+        fs.rmSync(dir, { recursive: true, force: true });
+      }
+    } catch {
+      /* sudah hilang */
+    }
+  }
+}
+
 async function upload(req, res) {
+  pruneOld();
   const declared = Number(req.headers['content-length'] || 0);
   if (declared && declared > MAX_BYTES) {
     return json(res, 413, { error: `Audio maksimal ${Math.round(MAX_BYTES / 1048576)} MB` });
