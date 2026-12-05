@@ -182,6 +182,11 @@
       <input id="dots" type="checkbox" style="width:auto;margin:0" />
       Lirik gaya <code>do.you.think.gini...</code> (spasi jadi titik)
     </label>
+    <label style="margin-top:12px">Isi baris di editor</label>
+    <select id="layout">
+      <option value="lirik" selected>Lirik polos — yang kebaca liriknya</option>
+      <option value="kode">Kode — const hati = "..."</option>
+    </select>
     <div class="badge" id="engineNote">Mesin 2D: editor kode + daun jatuh + kamera miring. 360p biasanya 1–6 menit.</div>
     <div class="mini" id="estimate">360p ≈ 1–2 menit / 30 detik klip · server 4 core</div>
     <button id="go">Render video</button>
@@ -478,6 +483,7 @@ $('go').addEventListener('click', async () => {
         fps: Number($('fps').value) || 30,
         style: $('style').value,
         dots: $('dots').checked,
+        plain: $('layout').value !== 'kode',
         watermark: $('brand').value.trim(),
         title: $('title').value || 'lirik.ts',
         author: $('brand').value || 'ZaveDown',

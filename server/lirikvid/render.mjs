@@ -38,6 +38,9 @@ const AUDIO = job.audio || path.join(JOB_DIR, 'audio.bin');
 const OUT = path.join(JOB_DIR, 'out.mp4');
 const style = ['oled', 'crisp', 'bold', 'rose'].includes(job.style) ? job.style : 'oled';
 const dots = job.dots === true;
+// true = baris lirik polos di editor (default sekarang), false = dibungkus
+// sintaks kode (`const hati = "..."`) supaya tetap ada versi gaya kode.
+const plain = job.plain !== false;
 const watermark = String(job.watermark || '').slice(0, 40);
 
 
@@ -146,6 +149,8 @@ async function renderKode2d() {
     '--dur', String(duration),
     '--style', style,
     '--dots', '0',
+    '--plain', plain ? '1' : '0',
+    '--tabname', `${slugFn(String(title).replace(/\.\w+$/, ''))}.${plain ? 'txt' : 'js'}`,
     '--watermark', watermark,
   ];
 

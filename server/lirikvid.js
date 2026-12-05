@@ -469,6 +469,9 @@ async function startRender(req, res, url) {
   const fps = FPS_OPTIONS.includes(Number(payload.fps)) ? Number(payload.fps) : 30;
   const style = STYLE_KEYS.includes(payload.style) ? payload.style : 'oled';
   const dots = payload.dots === true || payload.dots === 1;
+  // Gaya teks: default lirik polos (yang kebaca lirik, bukan kode palsu).
+  // Kirim plain:false kalau mau versi dibungkus sintaks kode.
+  const plain = payload.plain !== false;
   const watermark = payload.watermark === ''
     ? ''
     : String(payload.watermark ?? payload.author ?? 'ZaveDyaID')
@@ -491,6 +494,7 @@ async function startRender(req, res, url) {
     fps,
     style,
     dots,
+    plain,
     watermark,
     title: String(payload.title || 'lirik.ts').slice(0, 40),
     artist: String(payload.artist || '').slice(0, 40),
@@ -507,6 +511,7 @@ async function startRender(req, res, url) {
     fps,
     style,
     dots,
+    plain,
     watermark,
     duration,
     error: null,
@@ -934,6 +939,7 @@ function openapi() {
           fps: { type: 'integer', enum: FPS_OPTIONS, default: 30 },
           style: { type: 'string', enum: STYLE_KEYS, default: 'oled' },
           dots: { type: 'boolean', description: 'lirik gaya do.you.think' },
+          plain: { type: 'boolean', default: true, description: 'true = baris lirik polos; false = dibungkus sintaks kode' },
           watermark: { type: 'string', description: 'teks kanan bawah, "" untuk tanpa watermark', default: 'ZaveDyaID' },
           engine: { type: 'string', enum: ['kode2d', 'vscode3d'], default: 'kode2d' },
           title: { type: 'string' }, artist: { type: 'string' }, author: { type: 'string' },

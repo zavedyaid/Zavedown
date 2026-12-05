@@ -44,6 +44,8 @@ PALETTES = {
         hl=(150, 206, 92), hltext=(12, 30, 14), cursor=(205, 238, 145),
         leaf=(95, 160, 45), leaf2=(140, 195, 60), leaf_acc=(190, 118, 46),
         dot=(190, 235, 120), glow=(60, 110, 40), bloom=145,
+        vig=0.55, bloom_k=0.60, grain=2.2, leaf_n=18, leaf_sz=1.0,
+        tilt=0.20, wobble=0.070, zoom=1.30,
     ),
     'crisp': dict(
         bg=(13, 17, 23), bg2=(16, 21, 29),
@@ -54,6 +56,8 @@ PALETTES = {
         hl=(38, 79, 120), hltext=(235, 245, 255), cursor=(97, 175, 239),
         leaf=(60, 120, 190), leaf2=(97, 175, 239), leaf_acc=(120, 90, 200),
         dot=(140, 195, 255), glow=(30, 70, 120), bloom=150,
+        vig=0.36, bloom_k=0.28, grain=1.1, leaf_n=8, leaf_sz=0.8,
+        tilt=0.14, wobble=0.035, zoom=1.26,
     ),
     'bold': dict(
         bg=(8, 8, 9), bg2=(12, 12, 14),
@@ -64,6 +68,8 @@ PALETTES = {
         hl=(255, 191, 0), hltext=(20, 14, 0), cursor=(255, 232, 160),
         leaf=(200, 130, 40), leaf2=(240, 170, 60), leaf_acc=(120, 200, 120),
         dot=(255, 210, 120), glow=(90, 60, 10), bloom=170,
+        vig=0.68, bloom_k=0.85, grain=3.4, leaf_n=22, leaf_sz=1.25,
+        tilt=0.26, wobble=0.110, zoom=1.34,
     ),
     'rose': dict(
         bg=(20, 10, 18), bg2=(26, 13, 24),
@@ -74,6 +80,8 @@ PALETTES = {
         hl=(244, 114, 182), hltext=(32, 8, 26), cursor=(255, 190, 225),
         leaf=(190, 80, 140), leaf2=(244, 114, 182), leaf_acc=(190, 130, 255),
         dot=(255, 175, 215), glow=(110, 30, 80), bloom=160,
+        vig=0.48, bloom_k=0.72, grain=2.8, leaf_n=26, leaf_sz=1.5,
+        tilt=0.18, wobble=0.050, zoom=1.38,
     ),
 }
 P = dict(PALETTES['oled'])
@@ -81,6 +89,8 @@ BASE = P['fg']; KW = P['kw']; FN = P['fn']
 STR = P['st']; PU = P['pu']; COM = P['com']
 BAND, DARK = P['band'], P['bg']
 VARS = ['hati', 'suara', 'waktu', 'malam', 'cahaya', 'angin']
+TAB_NAME = 'tulisan.js'          # nama file di tab editor
+PLAIN = False                    # True = isi baris lirik apa adanya
 POOL = ['cari', 'catch', 'concat', 'console', 'create', 'clone', 'cinta', 'data', 'debug',
         'dan', 'diri', 'done', 'hidden', 'handle', 'has', 'select', 'string', 'setTimeout',
         'update', 'use', 'tulis', 'ucap', 'waktu', 'suara', 'hati', 'siklus', 'sedang']
@@ -130,26 +140,33 @@ def dotted(tx):
     return s
 
 
-def build(lyr, title, dots=False):
+def build(lyr, title, dots=False, plain=False):
+    """plain=True: editor tetap editor, tapi isinya baris lirik apa adanya
+    (tanpa `const ... = "..."`), jadi yang kebaca lirik, bukan kode palsu."""
     gaps = [lyr[i + 1][0] - lyr[i][0] for i in range(len(lyr) - 1)]
     gap = (sum(gaps) / len(gaps)) if gaps else 1.4
-    L = [dict(pre=[('// ' + title, COM)], text='', suf=[], t0=-1, td=0),
-         dict(pre=[('async ', KW), ('function ', KW), ('lirik', FN), ('() {', PU)], text='', suf=[], t0=-1, td=0)]
+    L = [dict(pre=[('// ' + title, COM)], text='', suf=[], t0=-1, td=0)]
+    if not plain:
+        L.append(dict(pre=[('async ', KW), ('function ', KW), ('lirik', FN), ('() {', PU)], text='', suf=[], t0=-1, td=0))
     for i, (t, tx) in enumerate(lyr):
         nxt = lyr[i + 1][0] if i + 1 < len(lyr) else t + gap
         td = max(0.8, 0.72 * (nxt - t))
         if dots:
             tx = dotted(tx)
-        v, k = VARS[i % len(VARS)], i % 3
-        if k == 0:
-            pre = [('  ', BASE), ('const ', KW), (v, BASE), (' = ', PU), ('"', PU)]; suf = [('\";', PU)]
-        elif k == 1:
-            pre = [('  ', BASE), (v, BASE), ('.', PU), ('tulis', FN), ('("', PU)]; suf = [('" );', PU)]
+        if plain:
+            pre, suf = [('  ', BASE)], []
         else:
-            pre = [('  ', BASE), ('await ', KW), (v, BASE), ('.', PU), ('ucap', FN), ('("', PU)]; suf = [('" );', PU)]
+            v, k = VARS[i % len(VARS)], i % 3
+            if k == 0:
+                pre = [('  ', BASE), ('const ', KW), (v, BASE), (' = ', PU), ('"', PU)]; suf = [('\";', PU)]
+            elif k == 1:
+                pre = [('  ', BASE), (v, BASE), ('.', PU), ('tulis', FN), ('("', PU)]; suf = [('" );', PU)]
+            else:
+                pre = [('  ', BASE), ('await ', KW), (v, BASE), ('.', PU), ('ucap', FN), ('("', PU)]; suf = [('" );', PU)]
         L.append(dict(pre=pre, text=tx, suf=suf, t0=t, td=td))
     last = L[-1]
-    L.append(dict(pre=[('}', PU)], text='', suf=[], t0=last['t0'] + last['td'] + 0.7, td=0))
+    if not plain:
+        L.append(dict(pre=[('}', PU)], text='', suf=[], t0=last['t0'] + last['td'] + 0.7, td=0))
     return L, L[-1]['t0'] + 3.0
 
 
@@ -179,12 +196,12 @@ def set_res(w, h):
     global W, H, yy, xx, VIG, NOISE
     W, H = int(w), int(h)
     yy, xx = np.mgrid[0:H, 0:W].astype(np.float32)
-    VIG = (1.0 - 0.55 * np.clip(((xx - W / 2) / (W * 0.75)) ** 2 + ((yy - H / 2) / (H * 0.72)) ** 2, 0, 1))[..., None].astype(np.float32)
+    VIG = (1.0 - P['vig'] * np.clip(((xx - W / 2) / (W * 0.75)) ** 2 + ((yy - H / 2) / (H * 0.72)) ** 2, 0, 1))[..., None].astype(np.float32)
     # Grain: bikin sekali di resolusi kecil, di-upscale tiap frame. Jauh lebih
     # murah daripada standard_normal(H,W) tiap frame (~40ms @1080p).
     hw, hh = max(2, W // 2), max(2, H // 2)
     rng = np.random.default_rng(1234)
-    NOISE = [rng.standard_normal((hh, hw, 1)).astype(np.float32) * 2.2 for _ in range(8)]
+    NOISE = [rng.standard_normal((hh, hw, 1)).astype(np.float32) * P['grain'] for _ in range(8)]
 
 
 set_res(W, H)
@@ -193,11 +210,13 @@ set_res(W, H)
 class Leaf: pass
 def make_leaves(seed=7):
     rng = np.random.default_rng(seed); out = []
-    for i in range(18):
+    n, sz_k = int(P['leaf_n']), float(P['leaf_sz'])
+    for i in range(n):
         lf = Leaf(); r = rng.random()
         if r < 0.14:   lf.sz, lf.blur, lf.op = rng.uniform(150, 240), rng.uniform(9, 14), 0.38   # depan, kabur
         elif r < 0.72: lf.sz, lf.blur, lf.op = rng.uniform(45, 100), rng.uniform(0.6, 2.2), 0.6
         else:          lf.sz, lf.blur, lf.op = rng.uniform(22, 38), 0.8, 0.7
+        lf.sz *= sz_k
         col = P['leaf_acc'] if rng.random() < 0.18 else (rng.uniform(P['leaf'][0], P['leaf2'][0]),
                                                          rng.uniform(P['leaf'][1], P['leaf2'][1]),
                                                          rng.uniform(P['leaf'][2], P['leaf2'][2]))
@@ -283,7 +302,7 @@ def draw_canvas(LINES, VOCAB, t, ox, oy, ai):
     d.rectangle([-5000, -5000 - oy + 0, 5000, 150 - oy], fill=P['bg2'])
     for k, c in enumerate([(220, 70, 60), (230, 180, 50), (80, 200, 90)]):
         d.ellipse([46 + k * 48 - ox - 13, 75 - oy - 13, 46 + k * 48 - ox + 13, 75 - oy + 13], fill=c)
-    d.text((240 - ox, 75 - oy), 'tulisan.js', font=FR, fill=P['com'], anchor='lm')
+    d.text((240 - ox, 75 - oy), TAB_NAME, font=FR, fill=P['com'], anchor='lm')
     popup = None
     for i, Ln in enumerate(LINES):
         st = lstate(Ln, t)
@@ -291,7 +310,7 @@ def draw_canvas(LINES, VOCAB, t, ox, oy, ai):
         dist = abs(i - ai)
         if dist > 8: continue
         f = 1.0 if i == ai else max(0.5, 1 - 0.1 * dist)
-        cy = Y0 + i * LH - oy; base = cy + 16
+        cy = Y0 + i * LH - oy; base = cy + int(FS * 0.47)
         num_c = tuple(int(v * f) for v in (P['num_on'] if i == ai else P['num_off']))
         d.text((125 - ox, base), str(i + 1), font=FR, fill=num_c, anchor='rs')
         x = X0 - ox
@@ -304,10 +323,11 @@ def draw_canvas(LINES, VOCAB, t, ox, oy, ai):
             if hl:
                 if ws: d.text((x, base), typed[:ws], font=FR, fill=STR, anchor='ls')
                 xs, xe = x + CW * ws, x + CW * n
-                d.rounded_rectangle([xs - 7, cy - 40, xe + 5, cy + 40], 10, fill=P['hl'])
+                hp = int(FS * 1.25)
+                d.rounded_rectangle([xs - 7, cy - hp, xe + 5, cy + hp], max(8, int(FS * 0.3)), fill=P['hl'])
                 d.text((xs, base), typed[ws:], font=FB, fill=P['hltext'], anchor='ls')
                 word = text[ws:].split(' ')[0]
-                if n - ws < len(word):
+                if not PLAIN and n - ws < len(word):
                     cand = candidates(word, typed[ws:], VOCAB)
                     if len(cand) >= 2: popup = (xs - 30, cy + 58, cand, n - ws)
             else:
@@ -317,7 +337,7 @@ def draw_canvas(LINES, VOCAB, t, ox, oy, ai):
             for s, c in Ln['suf']:
                 d.text((x, base), s, font=FR, fill=tuple(int(v * f) for v in c), anchor='ls'); x += CW * len(s)
         if i == ai and (kind == 'typing' or int(t * 2.2) % 2 == 0):
-            d.rounded_rectangle([x + 4, cy - 42, x + 13, cy + 42], 3, fill=P['cursor'])
+            d.rounded_rectangle([x + 4, cy - int(FS * 1.3), x + 4 + max(4, int(FS * 0.28)), cy + int(FS * 1.3)], 3, fill=P['cursor'])
     if popup:
         px, py, cand, pl = popup; rh, pw = 84, 470
         px = min(max(px, CWD / 2 - 588), CWD / 2 + 588 - pw)
@@ -343,18 +363,20 @@ def make_watermark(text):
     if not text:
         _WM = None
         return
-    size = max(13, int(round(30 * W / 1080)))
+    size = max(15, int(round(30 * W / 1080)))
     font = pick_font(True, size)
     pad = max(10, int(round(26 * W / 1080)))
-    tw = int(font.getlength(text)); th = int(size * 1.35)
-    w, h = tw + pad + size, th
+    tw = int(font.getlength(text)); th = int(size * 1.5)
+    w, h = tw + pad + size * 2, th
     im = Image.new('RGBA', (w, h), (0, 0, 0, 0)); d = ImageDraw.Draw(im)
-    # titik aksen + teks, plus bayangan tipis biar kebaca di latar apa pun
+    # Badge tipis (tanda air) + titik aksen + teks, plus bayangan biar kebaca
+    # di latar gelap maupun terang.
+    d.rounded_rectangle([0, 0, w - 1, h - 1], max(6, h // 3), fill=(6, 12, 9, 118))
     r = max(3, size // 4)
     d.ellipse([pad, h / 2 - r, pad + r * 2, h / 2 + r], fill=tuple(P['accent']) + (255,))
     tx = pad + r * 2 + max(5, size // 3)
-    d.text((tx + 1, h / 2 + 1), text, font=font, fill=(0, 0, 0, 190), anchor='lm')
-    d.text((tx, h / 2), text, font=font, fill=(255, 255, 255, 205), anchor='lm')
+    d.text((tx + 1, h / 2 + 1), text, font=font, fill=(0, 0, 0, 200), anchor='lm')
+    d.text((tx, h / 2), text, font=font, fill=(255, 255, 255, 232), anchor='lm')
     _WM = np.asarray(im).astype(np.float32) / 255.0
 
 
@@ -380,10 +402,10 @@ def rot(ax, ay, az):
 def homography(t, fx, fy):
     sc = 1.0 + 0.04 * math.sin(2 * math.pi * t / 9.0)
     psi = 0.17 * math.sin(2 * math.pi * t / 11 + 0.6) - 0.05
-    th = 0.20 + 0.07 * math.sin(2 * math.pi * t / 8.0)
+    th = P['tilt'] + P['wobble'] * math.sin(2 * math.pi * t / 8.0)
     ph = -0.13 + 0.05 * math.sin(2 * math.pi * t / 13.0 + 1.0)
     R = rot(th, psi, ph); D = 1500.0
-    ZX = 1.30                                  # zoom-out: lebar dunia kelihatan ~1200 px
+    ZX = P['zoom']                             # zoom-out: lebar dunia kelihatan ~1200 px
     world = [(-620, -950), (620, -950), (620, 950), (-620, 950)]
     proj = []
     for x, y in world:
@@ -409,10 +431,12 @@ def main():
     ap.add_argument('--dur', type=float, default=0, help='durasi klip yang diminta (detik)')
     ap.add_argument('--style', default='oled')
     ap.add_argument('--dots', type=int, default=0)
+    ap.add_argument('--plain', type=int, default=0, help='1 = baris lirik polos (tanpa sintaks kode)')
+    ap.add_argument('--tabname', default='', help='nama file di tab editor')
     ap.add_argument('--watermark', default='')
     a = ap.parse_args()
 
-    global P, BASE, KW, FN, STR, PU, COM, BAND, DARK, DOT_COL, GLOW_COL, LEAVES, FPS
+    global P, BASE, KW, FN, STR, PU, COM, BAND, DARK, DOT_COL, GLOW_COL, LEAVES, FPS, PLAIN, TAB_NAME
     P = dict(PALETTES.get(a.style, PALETTES['oled']))
     BASE, KW, FN = P['fg'], P['kw'], P['fn']
     STR, PU, COM = P['st'], P['pu'], P['com']
@@ -420,10 +444,19 @@ def main():
     DOT_COL, GLOW_COL = P['dot'], P['glow']
     BG[:] = P['bg']
     FPS = max(1, int(a.fps))
+    PLAIN = bool(a.plain)
+    TAB_NAME = (a.tabname or ('lirik.txt' if PLAIN else 'tulisan.js'))[:24]
+    # Lirik polos dibikin sedikit lebih besar: baris lirik pendek, jadi kalau
+    # font tetap 32 teksnya kecil di frame.
+    global FR, FB, CW, FS, LH
+    if PLAIN:
+        FS, LH = 40, 84
+        FR, FB = pick_font(False, FS), pick_font(True, FS)
+        CW = FR.getlength('M')
 
     set_res(a.w, a.h); LEAVES = make_leaves(); make_watermark(a.watermark)
 
-    lyr = parse(a.lirik); LINES, built = build(lyr, a.judul, bool(a.dots))
+    lyr = parse(a.lirik); LINES, built = build(lyr, a.judul, bool(a.dots), PLAIN)
     # Durasi video = durasi klip yang diminta (kalau ada), supaya panjangnya
     # persis sama dengan audio; tanpa --dur pakai durasi dari lirik.
     dur = float(a.dur) if a.dur and a.dur > 0 else built
@@ -462,7 +495,7 @@ def main():
         # bloom
         sm = cv2.resize(F, (W // 4, H // 4), interpolation=cv2.INTER_AREA)
         bl = cv2.GaussianBlur(np.clip(sm - P['bloom'], 0, None), (0, 0), 4)
-        F += cv2.resize(bl, (W, H), interpolation=cv2.INTER_LINEAR) * 0.6
+        F += cv2.resize(bl, (W, H), interpolation=cv2.INTER_LINEAR) * P['bloom_k']
         draw_leaves_dots(F, t)
         F *= VIG
         fade = min(1.0, t / 0.5) * min(1.0, max(0.0, (dur - t) / 0.8))

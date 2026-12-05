@@ -72,6 +72,7 @@
     "fps": 30,
     "style": "crisp",
     "dots": true,
+    "plain": true,
     "watermark": "ZaveDyaID",
     "title": "shape.ts",
     "artist": "Backstreet Boys",
@@ -95,6 +96,7 @@ curl -L -o lirik.mp4 'https://zavedown.zavedya.id/lirikvid/api/result?code=ABC12
       <tr><td><code>fps</code></td><td><code>30</code> · <code>60</code></td></tr>
       <tr><td><code>style</code></td><td><code>oled</code> hijau · <code>crisp</code> biru VS Code · <code>bold</code> amber · <code>rose</code> pink</td></tr>
       <tr><td><code>dots</code></td><td><code>true</code> → lirik jadi <code>do.you.think.gini...</code></td></tr>
+      <tr><td><code>plain</code></td><td>default <code>true</code> → isi baris lirik polos (bukan <code>const hati = "..."</code>). Kirim <code>false</code> untuk gaya kode.</td></tr>
       <tr><td><code>watermark</code></td><td>teks kanan bawah, default <code>ZaveDyaID</code>, kirim <code>""</code> untuk tanpa watermark</td></tr>
       <tr><td><code>engine</code></td><td><code>kode2d</code> (default, cepat) · <code>vscode3d</code> (berat, maks 20 detik)</td></tr>
       <tr><td><code>lyrics</code></td><td>array <code>{t, text}</code>, <code>t</code> = detik relatif ke awal potongan, maks 90 baris</td></tr>
