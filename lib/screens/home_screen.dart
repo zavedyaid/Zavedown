@@ -33,6 +33,7 @@ import 'gallery_cleaner_screen.dart';
 import 'gallery_screen.dart';
 import 'gif_screen.dart';
 import 'hd_screen.dart';
+import 'lirik_vid_screen.dart';
 import 'poster_screen.dart';
 import 'queue_screen.dart';
 import 'result_screen.dart';
@@ -375,16 +376,10 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   void _openSlideStudio() => Navigator.of(context)
       .push(zavRoute(SlideStudioScreen(history: widget.history)));
 
-  /// Studio lirik merender di server mirror (PIL/OpenCV + LyricsEnrai), jadi
-  /// app cuma membuka halamannya di browser — HP tidak perlu ikut ngoding video.
-  Future<void> _openLirikVid() async {
-    final uri = Uri.parse('$kZavedownWeb/lirikvid/');
-    final ok = await launchUrl(uri, mode: LaunchMode.externalApplication);
-    if (!ok && mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Tidak bisa membuka ${uri.host}')),
-      );
-    }
+  /// Studio lirik: audio + lirik (transcript YouTube) diambil langsung di HP,
+  /// lalu render MP4-nya di server mirror. Dibuka di dalam app — bukan browser.
+  void _openLirikVid() {
+    Navigator.of(context).push(zavRoute(const LirikVidScreen()));
   }
 
   void _openCleaner() => Navigator.of(context)
@@ -644,6 +639,17 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                         _libraryStats(dark),
                         const SizedBox(height: 18),
                         _statusHdCard(dark),
+                        const SizedBox(height: 10),
+                        _toolCard(
+                          dark,
+                          badge: 'LV',
+                          title: 'STUDIO LIRIK',
+                          subtitle:
+                              'Cari lagu → lirik otomatis dari transcript '
+                              'YouTube → pilih potongan → render MP4 9:16.',
+                          onTap: _openLirikVid,
+                          color: const Color(0xFF7A5AF8),
+                        ),
                         const SizedBox(height: 10),
                         _toolCard(
                           dark,
@@ -914,7 +920,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                     letterSpacing: 0.5,
                     color: line)),
             const Spacer(),
-            Text('8 ALAT',
+            Text('7 ALAT',
                 style: TextStyle(
                     fontFamily: 'DMMono',
                     fontSize: 9,
@@ -940,8 +946,6 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                 const Color(0xFFD64C7F)),
             _miniTool(Icons.movie_creation_outlined, 'SLIDE STUDIO',
                 'Foto → MP4', _openSlideStudio, const Color(0xFF2E9E6B)),
-            _miniTool(Icons.lyrics_outlined, 'LIRIK VID', 'Lagu → MP4 lirik',
-                _openLirikVid, const Color(0xFF7A5AF8)),
             _miniTool(Icons.cleaning_services_outlined, 'PEMBERSIH',
                 'Duplikat & file hilang', _openCleaner, const Color(0xFFE2762D)),
             _miniTool(Icons.drive_file_rename_outline, 'GANTI NAMA',
