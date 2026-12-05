@@ -3,6 +3,8 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:open_filex/open_filex.dart';
+import 'package:url_launcher/url_launcher.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../core/anim.dart';
 import '../core/theme.dart';
@@ -337,6 +339,18 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
 
   void _openSlideStudio() => Navigator.of(context)
       .push(zavRoute(SlideStudioScreen(history: widget.history)));
+
+  /// Studio lirik merender di server mirror (PIL/OpenCV + LyricsEnrai), jadi
+  /// app cuma membuka halamannya di browser — HP tidak perlu ikut ngoding video.
+  Future<void> _openLirikVid() async {
+    final uri = Uri.parse('$kZavedownWeb/lirikvid/');
+    final ok = await launchUrl(uri, mode: LaunchMode.externalApplication);
+    if (!ok && mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Tidak bisa membuka ${uri.host}')),
+      );
+    }
+  }
 
   void _openCleaner() => Navigator.of(context)
       .push(zavRoute(GalleryCleanerScreen(history: widget.history)));
@@ -857,7 +871,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                     letterSpacing: 0.5,
                     color: line)),
             const Spacer(),
-            Text('7 ALAT',
+            Text('8 ALAT',
                 style: TextStyle(
                     fontFamily: 'DMMono',
                     fontSize: 9,
@@ -883,6 +897,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                 const Color(0xFFD64C7F)),
             _miniTool(Icons.movie_creation_outlined, 'SLIDE STUDIO',
                 'Foto → MP4', _openSlideStudio, const Color(0xFF2E9E6B)),
+            _miniTool(Icons.lyrics_outlined, 'LIRIK VID', 'Lagu → MP4 lirik',
+                _openLirikVid, const Color(0xFF7A5AF8)),
             _miniTool(Icons.cleaning_services_outlined, 'PEMBERSIH',
                 'Duplikat & file hilang', _openCleaner, const Color(0xFFE2762D)),
             _miniTool(Icons.drive_file_rename_outline, 'GANTI NAMA',
