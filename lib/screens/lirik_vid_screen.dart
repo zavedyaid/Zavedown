@@ -40,7 +40,10 @@ class _LirikVidScreenState extends State<LirikVidScreen> {
   double _start = 0;
   int _length = 15;
   String _style = 'oled';
-  String _quality = 'cepat';
+  String _quality = 'p720';
+  int _fps = 30;
+  bool _dots = false;
+  bool _watermark = true;
   bool _threeD = false;
 
   bool _busy = false;
@@ -239,7 +242,10 @@ class _LirikVidScreenState extends State<LirikVidScreen> {
         duration: _length,
         lines: lines,
         quality: _quality,
+        fps: _fps,
         style: _style,
+        dots: _dots,
+        watermark: _watermark ? 'ZaveDyaID' : '',
         engine: _threeD ? 'vscode3d' : 'kode2d',
         title: found.title,
         artist: found.artist,
@@ -728,11 +734,35 @@ class _LirikVidScreenState extends State<LirikVidScreen> {
           const SizedBox(height: 6),
           Wrap(
             spacing: 6,
+            runSpacing: 6,
             children: [
-              _chip('720 × 1280', _quality == 'cepat',
-                  () => setState(() => _quality = 'cepat')),
-              _chip('1080 × 1920', _quality == 'hd',
-                  () => setState(() => _quality = 'hd')),
+              _chip('360P', _quality == 'p360', () => setState(() => _quality = 'p360')),
+              _chip('720P', _quality == 'p720', () => setState(() => _quality = 'p720')),
+              _chip('1080P', _quality == 'p1080', () => setState(() => _quality = 'p1080')),
+            ],
+          ),
+          const SizedBox(height: 10),
+          Text('FRAME RATE',
+              style: TextStyle(fontFamily: 'DMMono', fontSize: 9, letterSpacing: 0.6, color: sub)),
+          const SizedBox(height: 6),
+          Wrap(
+            spacing: 6,
+            runSpacing: 6,
+            children: [
+              _chip('30 FPS', _fps == 30, () => setState(() => _fps = 30)),
+              _chip('60 FPS', _fps == 60, () => setState(() => _fps = 60)),
+            ],
+          ),
+          const SizedBox(height: 10),
+          Text('LIRIK',
+              style: TextStyle(fontFamily: 'DMMono', fontSize: 9, letterSpacing: 0.6, color: sub)),
+          const SizedBox(height: 6),
+          Wrap(
+            spacing: 6,
+            runSpacing: 6,
+            children: [
+              _chip('DO.YOU.THINK', _dots, () => setState(() => _dots = !_dots)),
+              _chip('WATERMARK', _watermark, () => setState(() => _watermark = !_watermark)),
             ],
           ),
           if (lines.isNotEmpty) ...[

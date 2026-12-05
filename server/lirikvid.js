@@ -35,12 +35,20 @@ const CODE_RE = /^[A-Z0-9]{4,10}$/;
 const ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 
 const QUALITIES = {
-  cepat: { label: '720×1280 · cepat', width: 720, height: 1280, fps: 30 },
-  hd: { label: '1080×1920 · HD (lambat)', width: 1080, height: 1920, fps: 30 },
+  p360: { label: '360×640 · tercepat', width: 360, height: 640 },
+  p720: { label: '720×1280 · standar', width: 720, height: 1280 },
+  p1080: { label: '1080×1920 · HD', width: 1080, height: 1920 },
 };
+// Nama lama tetap diterima biar app versi lama tidak langsung rusak.
+const QUALITY_ALIAS = { cepat: 'p720', hd: 'p1080', '360': 'p360', '720': 'p720', '1080': 'p1080' };
+const FPS_OPTIONS = [30, 60];
 const MAX_3D_SECONDS = Number(process.env.LIRIKVID_MAX_3D_SECONDS || 20);
 
 const STYLE_KEYS = ['oled', 'crisp', 'bold', 'rose'];
+
+const qualityList = () => Object.entries(QUALITIES).map(([key, v]) => ({
+  key, label: v.label, width: v.width, height: v.height,
+}));
 
 /** code -> { state, percent, note, error, ... } */
 const jobs = new Map();
@@ -93,7 +101,10 @@ function jobState(code, dir) {
     percent: src.percent || 0,
     note: src.note || '',
     quality: src.quality || null,
+    fps: src.fps || null,
     style: src.style || null,
+    dots: !!src.dots,
+    watermark: src.watermark || '',
     error: src.error || null,
     startedAt: src.startedAt || null,
     finishedAt: src.finishedAt || null,
@@ -129,11 +140,21 @@ async function probeAudio(file) {
   }
 }
 
+// API publik: siapa pun boleh memanggil dari browser/app lain.
+const CORS = {
+  'Access-Control-Allow-Origin': '*',
+  'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
+  'Access-Control-Allow-Headers': 'Content-Type, X-File-Name, Range',
+  'Access-Control-Expose-Headers': 'Content-Range, Accept-Ranges, Content-Length',
+  'Access-Control-Max-Age': '86400',
+};
+
 function streamFile(req, res, file, { download = false, type = 'video/mp4' } = {}) {
   const stat = fs.statSync(file);
   const range = req.headers.range;
   const name = path.basename(file);
   const headers = {
+    ...CORS,
     'Content-Type': type,
     'Accept-Ranges': 'bytes',
     'Cache-Control': 'no-store',
@@ -163,6 +184,7 @@ function streamFile(req, res, file, { download = false, type = 'video/mp4' } = {
 function json(res, status, body) {
   const text = JSON.stringify(body);
   res.writeHead(status, {
+    ...CORS,
     'Content-Type': 'application/json; charset=utf-8',
     'Cache-Control': 'no-store',
     'Content-Length': Buffer.byteLength(text),
@@ -206,7 +228,8 @@ function runRender(code, dir, spec) {
     state: 'rendering',
     percent: 1,
     note: 'menyiapkan',
-    quality: spec.quality,
+    quality: spec.qualityKey,
+    fps: spec.fps,
     style: spec.style,
     duration: spec.duration,
     startedAt: new Date().toISOString(),
@@ -366,7 +389,8 @@ async function upload(req, res) {
     ...meta,
     minSeconds: MIN_SECONDS,
     maxSeconds: MAX_SECONDS,
-    qualities: Object.entries(QUALITIES).map(([key, v]) => ({ key, label: v.label })),
+    qualities: qualityList(),
+    fps: FPS_OPTIONS,
     styles: STYLE_KEYS,
   });
 }
@@ -385,7 +409,8 @@ function session(req, res, url) {
     size: fs.statSync(SOURCE(found.dir)).size,
     minSeconds: MIN_SECONDS,
     maxSeconds: MAX_SECONDS,
-    qualities: Object.entries(QUALITIES).map(([key, v]) => ({ key, label: v.label })),
+    qualities: qualityList(),
+    fps: FPS_OPTIONS,
     styles: STYLE_KEYS,
     job,
     result: job.state === 'done' ? `${PREFIX}/api/result?code=${code}` : null,
@@ -439,11 +464,22 @@ async function startRender(req, res, url) {
   if (!cleanLyrics.length) return json(res, 422, { error: 'Lirik masih kosong' });
   if (cleanLyrics.length > 90) return json(res, 422, { error: 'Lirik maksimal 90 baris' });
 
-  const quality = QUALITIES[payload.quality] ? payload.quality : 'cepat';
+  const rawQuality = String(payload.quality || 'p720');
+  const quality = QUALITIES[rawQuality] ? rawQuality : (QUALITY_ALIAS[rawQuality] || 'p720');
+  const fps = FPS_OPTIONS.includes(Number(payload.fps)) ? Number(payload.fps) : 30;
   const style = STYLE_KEYS.includes(payload.style) ? payload.style : 'oled';
+  const dots = payload.dots === true || payload.dots === 1;
+  const watermark = payload.watermark === ''
+    ? ''
+    : String(payload.watermark ?? payload.author ?? 'ZaveDyaID')
+      .replace(/[\r\n\t]/g, ' ').trim().slice(0, 40);
   const engine = payload.engine === 'vscode3d' ? 'vscode3d' : 'kode2d';
   if (engine === 'vscode3d' && duration > MAX_3D_SECONDS) {
     return json(res, 422, { error: `Mesin 3D maksimal ${MAX_3D_SECONDS} detik` });
+  }
+  // 1080p60 di server 4 core paling lambat: batasi biar tetap di bawah 20 menit.
+  if (quality === 'p1080' && fps === 60 && duration > 60) {
+    return json(res, 422, { error: '1080p 60fps maksimal 60 detik — pakai 30fps atau turunkan resolusi' });
   }
   const spec = {
     audio: SOURCE(found.dir),
@@ -452,7 +488,10 @@ async function startRender(req, res, url) {
     engine,
     quality: QUALITIES[quality],
     qualityKey: quality,
+    fps,
     style,
+    dots,
+    watermark,
     title: String(payload.title || 'lirik.ts').slice(0, 40),
     artist: String(payload.artist || '').slice(0, 40),
     author: String(payload.author || 'ZaveDown').slice(0, 24),
@@ -465,7 +504,10 @@ async function startRender(req, res, url) {
     percent: 0,
     note: 'menunggu antrean',
     quality,
+    fps,
     style,
+    dots,
+    watermark,
     duration,
     error: null,
     startedAt: null,
@@ -760,7 +802,8 @@ async function findSong(req, res) {
       ...session,
       minSeconds: MIN_SECONDS,
       maxSeconds: MAX_SECONDS,
-      qualities: Object.entries(QUALITIES).map(([key, v]) => ({ key, label: v.label })),
+      qualities: qualityList(),
+      fps: FPS_OPTIONS,
       synced: !!lyrics.synced,
       lyrics: lyrics.lines,
     });
@@ -771,11 +814,191 @@ async function findSong(req, res) {
   }
 }
 
+// ------------------------------------------------------------- API publik
+// Semua endpoint /lirikvid/api/* punya CORS terbuka; batasnya cuma rate limit
+// per IP + kuota durasi. Dokumentasi ada di /lirikvid/docs.
+const API_DOCS = path.join(__dirname, 'public', 'lirikvid-api.html');
+const RATE_MAX = Number(process.env.LIRIKVID_RATE_MAX || 30); // request berat / IP / menit
+const rateHits = new Map();
+
+function tooFast(req) {
+  const ip = String(req.headers['cf-connecting-ip'] || req.headers['x-real-ip']
+    || req.socket.remoteAddress || '?').trim();
+  const now = Date.now();
+  const rec = rateHits.get(ip);
+  if (!rec || now - rec.start > 60000) {
+    if (rateHits.size > 4000) rateHits.clear();
+    rateHits.set(ip, { start: now, n: 1 });
+    return false;
+  }
+  rec.n += 1;
+  return rec.n > RATE_MAX;
+}
+
+function openapi() {
+  const base = 'https://zavedown.zavedya.id';
+  const err = { description: 'Error', content: { 'application/json': { schema: { $ref: '#/components/schemas/Error' } } } };
+  const jsonBody = (schema) => ({ required: true, content: { 'application/json': { schema } } });
+  return {
+    openapi: '3.0.3',
+    info: {
+      title: 'ZaveDown Studio Lirik API',
+      version: '1.1.0',
+      description: 'Render video lirik bergaya editor kode. Alur: find -> render -> status -> result. '
+        + 'Tanpa API key, CORS terbuka, dibatasi rate limit per IP.',
+    },
+    servers: [{ url: `${base}${PREFIX}` }, { url: `http://127.0.0.1:3500${PREFIX}` }],
+    paths: {
+      '/api/find': {
+        post: {
+          summary: 'Cari lagu + unduh audio + ambil lirik',
+          requestBody: jsonBody({ type: 'object', required: ['q'], properties: {
+            q: { type: 'string', description: 'Judul lagu atau link YouTube' } } }),
+          responses: {
+            200: { description: 'Sesi siap render', content: { 'application/json': { schema: {
+              type: 'object', properties: {
+                code: { type: 'string' }, songTitle: { type: 'string' }, artist: { type: 'string' },
+                duration: { type: 'number' }, lyrics: { type: 'array', items: { $ref: '#/components/schemas/LyricLine' } },
+                qualities: { type: 'array', items: { $ref: '#/components/schemas/Quality' } },
+                fps: { type: 'array', items: { type: 'integer' } },
+                styles: { type: 'array', items: { type: 'string' } },
+              } } } } },
+            404: err, 429: err, 502: err,
+          },
+        },
+      },
+      '/api/upload': {
+        post: {
+          summary: 'Pakai audio sendiri (body = file audio mentah)',
+          parameters: [{ name: 'X-File-Name', in: 'header', schema: { type: 'string' } }],
+          requestBody: { required: true, content: { 'application/octet-stream': { schema: { type: 'string', format: 'binary' } } } },
+          responses: { 200: { description: 'Sesi dibuat' }, 413: err, 422: err },
+        },
+      },
+      '/api/render': {
+        post: {
+          summary: 'Mulai render',
+          requestBody: jsonBody({ $ref: '#/components/schemas/RenderRequest' }),
+          responses: {
+            200: { description: 'Job masuk antrean', content: { 'application/json': { schema: {
+              type: 'object', properties: { ok: { type: 'boolean' }, job: { $ref: '#/components/schemas/Job' } } } } } },
+            422: err, 429: err,
+          },
+        },
+      },
+      '/api/status': {
+        get: {
+          summary: 'Cek progres render',
+          parameters: [{ name: 'code', in: 'query', required: true, schema: { type: 'string' } }],
+          responses: { 200: { description: 'Status job', content: { 'application/json': { schema: { $ref: '#/components/schemas/Job' } } } }, 404: err },
+        },
+      },
+      '/api/result': {
+        get: {
+          summary: 'Ambil MP4 (dukung HTTP Range)',
+          parameters: [
+            { name: 'code', in: 'query', required: true, schema: { type: 'string' } },
+            { name: 'download', in: 'query', schema: { type: 'string', enum: ['1'] } },
+          ],
+          responses: { 200: { description: 'video/mp4', content: { 'video/mp4': { schema: { type: 'string', format: 'binary' } } } }, 404: err },
+        },
+      },
+      '/api/session': {
+        get: {
+          summary: 'Info sesi + job terakhir',
+          parameters: [{ name: 'code', in: 'query', required: true, schema: { type: 'string' } }],
+          responses: { 200: { description: 'Sesi' }, 404: err },
+        },
+      },
+      '/api/audio': {
+        get: {
+          summary: 'Stream audio sesi (untuk preview)',
+          parameters: [{ name: 'code', in: 'query', required: true, schema: { type: 'string' } }],
+          responses: { 200: { description: 'audio/mpeg' }, 404: err },
+        },
+      },
+    },
+    components: {
+      schemas: {
+        Error: { type: 'object', properties: { error: { type: 'string' } } },
+        LyricLine: { type: 'object', required: ['t', 'text'], properties: {
+          t: { type: 'number', description: 'detik dari awal potongan' }, text: { type: 'string' } } },
+        Quality: { type: 'object', properties: {
+          key: { type: 'string', enum: Object.keys(QUALITIES) },
+          label: { type: 'string' }, width: { type: 'integer' }, height: { type: 'integer' } } },
+        RenderRequest: { type: 'object', required: ['code', 'start', 'duration', 'lyrics'], properties: {
+          code: { type: 'string' },
+          start: { type: 'number', description: 'detik mulai di lagu' },
+          duration: { type: 'number', description: `3-${MAX_SECONDS} detik` },
+          quality: { type: 'string', enum: Object.keys(QUALITIES), default: 'p720' },
+          fps: { type: 'integer', enum: FPS_OPTIONS, default: 30 },
+          style: { type: 'string', enum: STYLE_KEYS, default: 'oled' },
+          dots: { type: 'boolean', description: 'lirik gaya do.you.think' },
+          watermark: { type: 'string', description: 'teks kanan bawah, "" untuk tanpa watermark', default: 'ZaveDyaID' },
+          engine: { type: 'string', enum: ['kode2d', 'vscode3d'], default: 'kode2d' },
+          title: { type: 'string' }, artist: { type: 'string' }, author: { type: 'string' },
+          lyrics: { type: 'array', items: { $ref: '#/components/schemas/LyricLine' } },
+        } },
+        Job: { type: 'object', properties: {
+          state: { type: 'string', enum: ['idle', 'queued', 'rendering', 'done', 'error'] },
+          percent: { type: 'integer' }, note: { type: 'string' }, error: { type: 'string', nullable: true },
+          quality: { type: 'string' }, fps: { type: 'integer' }, style: { type: 'string' },
+          result: { type: 'string', nullable: true }, size: { type: 'integer' },
+        } },
+      },
+    },
+  };
+}
+
+function apiIndex(res) {
+  json(res, 200, {
+    ok: true,
+    name: 'ZaveDown Studio Lirik API',
+    version: '1.1.0',
+    docs: `${PREFIX}/docs`,
+    openapi: `${PREFIX}/api/openapi.json`,
+    flow: ['POST /api/find', 'POST /api/render', 'GET /api/status', 'GET /api/result'],
+    qualities: qualityList(),
+    fps: FPS_OPTIONS,
+    styles: STYLE_KEYS,
+    limits: {
+      minSeconds: MIN_SECONDS,
+      maxSeconds: MAX_SECONDS,
+      maxUploadBytes: MAX_BYTES,
+      max3dSeconds: MAX_3D_SECONDS,
+      requestsPerMinute: RATE_MAX,
+    },
+  });
+}
+
 /** true kalau request ini milik studio lirik (sudah dijawab). */
 async function handle(req, res, url) {
   const p = url.pathname;
   if (p !== PREFIX && !p.startsWith(`${PREFIX}/`)) return false;
   const method = req.method || 'GET';
+
+  // Preflight CORS untuk pemanggil dari domain lain (API publik).
+  if (method === 'OPTIONS') {
+    res.writeHead(204, CORS).end();
+    return true;
+  }
+
+  const servePage = (file) => {
+    try {
+      const html = fs.readFileSync(file);
+      res.writeHead(200, {
+        ...CORS,
+        'Content-Type': 'text/html; charset=utf-8',
+        'Cache-Control': 'no-cache',
+        'Content-Length': html.length,
+      });
+      if (method === 'HEAD') res.end();
+      else res.end(html);
+      return true;
+    } catch {
+      return false;
+    }
+  };
 
   try {
     if (p === PREFIX || p === `${PREFIX}/`) {
@@ -783,32 +1006,36 @@ async function handle(req, res, url) {
         json(res, 405, { error: 'GET saja' });
         return true;
       }
-      try {
-        const html = fs.readFileSync(PAGE);
-        res.writeHead(200, {
-          'Content-Type': 'text/html; charset=utf-8',
-          'Cache-Control': 'no-cache',
-          'Content-Length': html.length,
-        });
-        if (method === 'HEAD') res.end();
-        else res.end(html);
-      } catch {
-        json(res, 200, { ok: true, service: 'lirikvid' });
-      }
+      if (!servePage(PAGE)) json(res, 200, { ok: true, service: 'lirikvid' });
+      return true;
+    }
+    if (p === `${PREFIX}/docs` || p === `${PREFIX}/docs/`) {
+      if (!servePage(API_DOCS)) json(res, 404, { error: 'Dokumentasi tidak ada' });
+      return true;
+    }
+    if (p === `${PREFIX}/api` || p === `${PREFIX}/api/`) {
+      apiIndex(res);
+      return true;
+    }
+    if (p === `${PREFIX}/api/openapi.json`) {
+      json(res, 200, openapi());
       return true;
     }
     if (p === `${PREFIX}/api/upload`) {
       if (method !== 'POST') { json(res, 405, { error: 'POST dulu' }); return true; }
+      if (tooFast(req)) { json(res, 429, { error: 'Terlalu banyak permintaan, coba lagi sebentar' }); return true; }
       await upload(req, res);
       return true;
     }
     if (p === `${PREFIX}/api/find`) {
       if (method !== 'POST') { json(res, 405, { error: 'POST dulu' }); return true; }
+      if (tooFast(req)) { json(res, 429, { error: 'Terlalu banyak permintaan, coba lagi sebentar' }); return true; }
       await findSong(req, res);
       return true;
     }
     if (p === `${PREFIX}/api/render`) {
       if (method !== 'POST') { json(res, 405, { error: 'POST dulu' }); return true; }
+      if (tooFast(req)) { json(res, 429, { error: 'Terlalu banyak permintaan, coba lagi sebentar' }); return true; }
       await startRender(req, res, url);
       return true;
     }
@@ -826,4 +1053,4 @@ async function handle(req, res, url) {
   }
 }
 
-module.exports = { handle, SPOOL, QUALITIES, STYLE_KEYS };
+module.exports = { handle, SPOOL, QUALITIES, STYLE_KEYS, FPS_OPTIONS };

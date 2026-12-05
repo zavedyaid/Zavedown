@@ -1,11 +1,18 @@
 #!/usr/bin/env python3
 """
 Render video lirik bergaya editor kode (kata disorot, autocomplete, daun jatuh,
-kamera miring 3D) -- 720x1280, 30fps.
+kamera miring 3D).
 
 Pakai:
-  python3 render_lirik_kode.py lirik.txt out.mp4 [--audio lagu.mp3] [--judul "teh hijau"]
-  (opsional, untuk render bertahap: --start 0 --end 400)
+  python3 render_lirik_kode.py lirik.txt out.mp4 [--judul "teh hijau"] [opsi]
+
+Opsi penting:
+  --w/--h      ukuran output (default 1080x1920)
+  --fps        30 atau 60 (default 30)
+  --style      oled | crisp | bold | rose
+  --dots       1 = lirik ditulis do.you.think.gini
+  --watermark  teks watermark kanan bawah ("" = tanpa watermark)
+  --start/--end  rentang frame buat render paralel
 
 Format lirik.txt (satu baris per lirik):  detik | teks     contoh:  4.2 | halo dunia
 Butuh: python3, numpy, scipy, opencv-python, pillow, ffmpeg.
@@ -15,12 +22,71 @@ import numpy as np, cv2
 from PIL import Image, ImageDraw, ImageFont
 from scipy.ndimage import gaussian_filter1d
 
+# Satu worker = satu proses; biarkan paralelisme di level proses, bukan BLAS.
+cv2.setNumThreads(1)
+os.environ.setdefault('OMP_NUM_THREADS', '1')
+
 W, H, FPS = 1080, 1920, 30
 FS, LH = 32, 68
 CWD, CHT = 2200, 2140          # ukuran kanvas editor (datar)
 X0, Y0 = 170, 526              # awal kode & baris pertama (koordinat global)
 
-def pick_font(bold):
+# ------------------------------------------------------------------ palet gaya
+# Semua gaya punya struktur editor yang sama; yang berubah warna, glow, dan
+# karakter daun. Ini yang bikin tiap pilihan GAYA di app benar-benar beda.
+PALETTES = {
+    'oled': dict(
+        bg=(10, 22, 16), bg2=(12, 26, 19),
+        band=(104, 140, 62), accent=(150, 190, 98),
+        fg=(205, 228, 178), kw=(165, 214, 105), fn=(105, 200, 180),
+        st=(228, 196, 128), pu=(236, 190, 112), com=(92, 124, 100),
+        num_on=(215, 238, 175), num_off=(120, 150, 120),
+        hl=(150, 206, 92), hltext=(12, 30, 14), cursor=(205, 238, 145),
+        leaf=(95, 160, 45), leaf2=(140, 195, 60), leaf_acc=(190, 118, 46),
+        dot=(190, 235, 120), glow=(60, 110, 40), bloom=145,
+    ),
+    'crisp': dict(
+        bg=(13, 17, 23), bg2=(16, 21, 29),
+        band=(30, 62, 96), accent=(97, 175, 239),
+        fg=(212, 218, 226), kw=(86, 156, 214), fn=(220, 220, 170),
+        st=(206, 145, 120), pu=(212, 218, 226), com=(106, 153, 85),
+        num_on=(200, 212, 226), num_off=(112, 124, 140),
+        hl=(38, 79, 120), hltext=(235, 245, 255), cursor=(97, 175, 239),
+        leaf=(60, 120, 190), leaf2=(97, 175, 239), leaf_acc=(120, 90, 200),
+        dot=(140, 195, 255), glow=(30, 70, 120), bloom=150,
+    ),
+    'bold': dict(
+        bg=(8, 8, 9), bg2=(12, 12, 14),
+        band=(96, 64, 8), accent=(255, 191, 0),
+        fg=(245, 240, 230), kw=(255, 191, 0), fn=(255, 138, 61),
+        st=(140, 220, 130), pu=(245, 240, 230), com=(128, 118, 100),
+        num_on=(255, 214, 120), num_off=(130, 122, 108),
+        hl=(255, 191, 0), hltext=(20, 14, 0), cursor=(255, 232, 160),
+        leaf=(200, 130, 40), leaf2=(240, 170, 60), leaf_acc=(120, 200, 120),
+        dot=(255, 210, 120), glow=(90, 60, 10), bloom=170,
+    ),
+    'rose': dict(
+        bg=(20, 10, 18), bg2=(26, 13, 24),
+        band=(120, 40, 90), accent=(244, 114, 182),
+        fg=(246, 226, 240), kw=(244, 114, 182), fn=(190, 160, 255),
+        st=(255, 190, 160), pu=(236, 190, 210), com=(150, 110, 145),
+        num_on=(250, 205, 235), num_off=(140, 108, 132),
+        hl=(244, 114, 182), hltext=(32, 8, 26), cursor=(255, 190, 225),
+        leaf=(190, 80, 140), leaf2=(244, 114, 182), leaf_acc=(190, 130, 255),
+        dot=(255, 175, 215), glow=(110, 30, 80), bloom=160,
+    ),
+}
+P = dict(PALETTES['oled'])
+BASE = P['fg']; KW = P['kw']; FN = P['fn']
+STR = P['st']; PU = P['pu']; COM = P['com']
+BAND, DARK = P['band'], P['bg']
+VARS = ['hati', 'suara', 'waktu', 'malam', 'cahaya', 'angin']
+POOL = ['cari', 'catch', 'concat', 'console', 'create', 'clone', 'cinta', 'data', 'debug',
+        'dan', 'diri', 'done', 'hidden', 'handle', 'has', 'select', 'string', 'setTimeout',
+        'update', 'use', 'tulis', 'ucap', 'waktu', 'suara', 'hati', 'siklus', 'sedang']
+
+
+def pick_font(bold, size=FS):
     here = os.path.dirname(os.path.abspath(__file__))
     nm = 'DejaVuSansMono-Bold.ttf' if bold else 'DejaVuSansMono.ttf'
     cands = [os.path.join(here, nm), os.path.join(os.getcwd(), nm),
@@ -28,19 +94,15 @@ def pick_font(bold):
              '/usr/share/fonts/truetype/liberation/LiberationMono-%s.ttf' % ('Bold' if bold else 'Regular')]
     for c in cands:
         if os.path.exists(c):
-            return ImageFont.truetype(c, FS)
+            try:
+                return ImageFont.truetype(c, size)
+            except OSError:
+                pass
     return ImageFont.load_default()
+
 
 FR, FB = pick_font(False), pick_font(True)
 CW = FR.getlength('M')
-
-BASE, KW, FN = (205, 228, 178), (165, 214, 105), (105, 200, 180)
-STR, PU, COM = (228, 196, 128), (236, 190, 112), (92, 124, 100)
-BAND, DARK = (104, 140, 62), (12, 30, 14)
-VARS = ['hati', 'suara', 'waktu', 'malam', 'cahaya', 'angin']
-POOL = ['cari', 'catch', 'concat', 'console', 'create', 'clone', 'cinta', 'data', 'debug',
-        'dan', 'diri', 'done', 'hidden', 'handle', 'has', 'select', 'string', 'setTimeout',
-        'update', 'use', 'tulis', 'ucap', 'waktu', 'suara', 'hati', 'siklus', 'sedang']
 
 # ---------------------------------------------------------------- data lirik
 def parse(path):
@@ -56,7 +118,19 @@ def parse(path):
     out.sort(key=lambda x: x[0])
     return out
 
-def build(lyr, title):
+
+def dotted(tx):
+    """do.you.think.gini... — titik sebagai pemisah kata (gaya 'do.you.think')."""
+    words = tx.split()
+    if not words:
+        return tx
+    s = '.'.join(words)
+    if not s.endswith(('.', ',', '!', '?', '…', '...')):
+        s += '...'
+    return s
+
+
+def build(lyr, title, dots=False):
     gaps = [lyr[i + 1][0] - lyr[i][0] for i in range(len(lyr) - 1)]
     gap = (sum(gaps) / len(gaps)) if gaps else 1.4
     L = [dict(pre=[('// ' + title, COM)], text='', suf=[], t0=-1, td=0),
@@ -64,25 +138,30 @@ def build(lyr, title):
     for i, (t, tx) in enumerate(lyr):
         nxt = lyr[i + 1][0] if i + 1 < len(lyr) else t + gap
         td = max(0.8, 0.72 * (nxt - t))
+        if dots:
+            tx = dotted(tx)
         v, k = VARS[i % len(VARS)], i % 3
         if k == 0:
-            pre = [('  ', BASE), ('const ', KW), (v, BASE), (' = ', PU), ('"', PU)]; suf = [('";', PU)]
+            pre = [('  ', BASE), ('const ', KW), (v, BASE), (' = ', PU), ('"', PU)]; suf = [('\";', PU)]
         elif k == 1:
-            pre = [('  ', BASE), (v, BASE), ('.', PU), ('tulis', FN), ('("', PU)]; suf = [('");', PU)]
+            pre = [('  ', BASE), (v, BASE), ('.', PU), ('tulis', FN), ('("', PU)]; suf = [('" );', PU)]
         else:
-            pre = [('  ', BASE), ('await ', KW), (v, BASE), ('.', PU), ('ucap', FN), ('("', PU)]; suf = [('");', PU)]
+            pre = [('  ', BASE), ('await ', KW), (v, BASE), ('.', PU), ('ucap', FN), ('("', PU)]; suf = [('" );', PU)]
         L.append(dict(pre=pre, text=tx, suf=suf, t0=t, td=td))
     last = L[-1]
     L.append(dict(pre=[('}', PU)], text='', suf=[], t0=last['t0'] + last['td'] + 0.7, td=0))
     return L, L[-1]['t0'] + 3.0
 
+
 def slen(segs): return sum(len(s) for s, _ in segs)
+
 
 def lstate(Ln, t):
     if t < Ln['t0']: return None
     if Ln['td'] == 0: return ('done', len(Ln['text']))
     p = min(1.0, (t - Ln['t0']) / Ln['td'])
     return ('done' if p >= 1 else 'typing', int(round(p * len(Ln['text']))))
+
 
 def active_info(LINES, t):
     ai = 0
@@ -93,12 +172,20 @@ def active_info(LINES, t):
     return ai, x, Y0 + ai * LH
 
 # ---------------------------------------------------------------- efek statis
-BG = np.empty((CHT, CWD, 3), np.uint8); BG[:] = (10, 22, 16)
+BG = np.empty((CHT, CWD, 3), np.uint8); BG[:] = P['bg']
+
+
 def set_res(w, h):
-    global W, H, yy, xx, VIG
+    global W, H, yy, xx, VIG, NOISE
     W, H = int(w), int(h)
     yy, xx = np.mgrid[0:H, 0:W].astype(np.float32)
     VIG = (1.0 - 0.55 * np.clip(((xx - W / 2) / (W * 0.75)) ** 2 + ((yy - H / 2) / (H * 0.72)) ** 2, 0, 1))[..., None].astype(np.float32)
+    # Grain: bikin sekali di resolusi kecil, di-upscale tiap frame. Jauh lebih
+    # murah daripada standard_normal(H,W) tiap frame (~40ms @1080p).
+    hw, hh = max(2, W // 2), max(2, H // 2)
+    rng = np.random.default_rng(1234)
+    NOISE = [rng.standard_normal((hh, hw, 1)).astype(np.float32) * 2.2 for _ in range(8)]
+
 
 set_res(W, H)
 
@@ -106,12 +193,14 @@ set_res(W, H)
 class Leaf: pass
 def make_leaves(seed=7):
     rng = np.random.default_rng(seed); out = []
-    for i in range(22):
+    for i in range(18):
         lf = Leaf(); r = rng.random()
         if r < 0.14:   lf.sz, lf.blur, lf.op = rng.uniform(150, 240), rng.uniform(9, 14), 0.38   # depan, kabur
         elif r < 0.72: lf.sz, lf.blur, lf.op = rng.uniform(45, 100), rng.uniform(0.6, 2.2), 0.6
         else:          lf.sz, lf.blur, lf.op = rng.uniform(22, 38), 0.8, 0.7
-        col = (190, 118, 46) if rng.random() < 0.18 else (rng.uniform(95, 140), rng.uniform(160, 195), rng.uniform(35, 60))
+        col = P['leaf_acc'] if rng.random() < 0.18 else (rng.uniform(P['leaf'][0], P['leaf2'][0]),
+                                                         rng.uniform(P['leaf'][1], P['leaf2'][1]),
+                                                         rng.uniform(P['leaf'][2], P['leaf2'][2]))
         lf.S = int(lf.sz * 1.5) // 2 * 2 + 2
         lf.sprite = leaf_sprite(lf.sz, col, lf.blur, lf.S, rng)
         lf.x0, lf.y0 = rng.uniform(0, W), rng.uniform(0, H + 400)
@@ -120,6 +209,7 @@ def make_leaves(seed=7):
         lf.a0, lf.av = rng.uniform(0, 360), rng.uniform(-50, 50)
         out.append(lf)
     return out
+
 
 def leaf_sprite(sz, col, blur, S, rng):
     ss = 3; im = Image.new('RGBA', (S * ss, S * ss), (0, 0, 0, 0)); d = ImageDraw.Draw(im)
@@ -137,8 +227,11 @@ def leaf_sprite(sz, col, blur, S, rng):
     if blur > 0.5: rgb = cv2.GaussianBlur(rgb, (0, 0), blur)
     return rgb
 
+
 LEAVES = make_leaves()
 DOTS = [(np.random.default_rng(3).random(6)) for _ in range(70)]
+DOT_COL, GLOW_COL = P['dot'], P['glow']
+
 
 def draw_leaves_dots(F, t):
     for lf in LEAVES:
@@ -157,9 +250,9 @@ def draw_leaves_dots(F, t):
         y = (r[1] * (H + 200) - t * (8 + r[2] * 22)) % (H + 200) - 100
         pulse = 0.55 + 0.45 * math.sin(t * (0.8 + r[3] * 1.5) + r[4] * 6.28)
         if i % 6 == 0:
-            cv2.circle(bok, (int(x), int(y)), int(8 + r[5] * 12), (int(60 * pulse), int(110 * pulse), int(40 * pulse)), -1, cv2.LINE_AA)
+            cv2.circle(bok, (int(x), int(y)), int(8 + r[5] * 12), (int(GLOW_COL[0] * pulse), int(GLOW_COL[1] * pulse), int(GLOW_COL[2] * pulse)), -1, cv2.LINE_AA)
         else:
-            cv2.circle(dots, (int(x), int(y)), 1 + int(r[5] * 2), (int(190 * pulse), int(235 * pulse), int(120 * pulse)), -1, cv2.LINE_AA)
+            cv2.circle(dots, (int(x), int(y)), 1 + int(r[5] * 2), (int(DOT_COL[0] * pulse), int(DOT_COL[1] * pulse), int(DOT_COL[2] * pulse)), -1, cv2.LINE_AA)
     F += cv2.GaussianBlur(bok, (0, 0), 5).astype(np.float32) + cv2.GaussianBlur(dots, (0, 0), 0.9).astype(np.float32)
 
 # ---------------------------------------------------------------- kanvas editor
@@ -175,6 +268,7 @@ def candidates(word, prefix, vocab):
             if p[0] in w and w not in out: out.append(w)
     return out[:5]
 
+
 def draw_canvas(LINES, VOCAB, t, ox, oy, ai):
     canvas = BG.copy()
     gy = Y0 + ai * LH
@@ -184,12 +278,12 @@ def draw_canvas(LINES, VOCAB, t, ox, oy, ai):
         al = np.linspace(0.66, 0.42, CWD, dtype=np.float32)[None, :, None]
         reg = canvas[a0:a1].astype(np.float32)
         canvas[a0:a1] = (reg * (1 - al) + np.array(BAND, np.float32) * al).astype(np.uint8)
-        if 0 <= y0 < CHT - 3: canvas[y0:y0 + 3] = (150, 190, 98)
+        if 0 <= y0 < CHT - 3: canvas[y0:y0 + 3] = P['accent']
     img = Image.fromarray(canvas); d = ImageDraw.Draw(img)
-    d.rectangle([-5000, -5000 - oy + 0, 5000, 150 - oy], fill=(12, 26, 19))
+    d.rectangle([-5000, -5000 - oy + 0, 5000, 150 - oy], fill=P['bg2'])
     for k, c in enumerate([(220, 70, 60), (230, 180, 50), (80, 200, 90)]):
         d.ellipse([46 + k * 48 - ox - 13, 75 - oy - 13, 46 + k * 48 - ox + 13, 75 - oy + 13], fill=c)
-    d.text((240 - ox, 75 - oy), 'tulisan.js', font=FR, fill=(70, 105, 80), anchor='lm')
+    d.text((240 - ox, 75 - oy), 'tulisan.js', font=FR, fill=P['com'], anchor='lm')
     popup = None
     for i, Ln in enumerate(LINES):
         st = lstate(Ln, t)
@@ -198,7 +292,7 @@ def draw_canvas(LINES, VOCAB, t, ox, oy, ai):
         if dist > 8: continue
         f = 1.0 if i == ai else max(0.5, 1 - 0.1 * dist)
         cy = Y0 + i * LH - oy; base = cy + 16
-        num_c = tuple(int(v * f) for v in ((215, 238, 175) if i == ai else (120, 150, 120)))
+        num_c = tuple(int(v * f) for v in (P['num_on'] if i == ai else P['num_off']))
         d.text((125 - ox, base), str(i + 1), font=FR, fill=num_c, anchor='rs')
         x = X0 - ox
         for s, c in Ln['pre']:
@@ -210,8 +304,8 @@ def draw_canvas(LINES, VOCAB, t, ox, oy, ai):
             if hl:
                 if ws: d.text((x, base), typed[:ws], font=FR, fill=STR, anchor='ls')
                 xs, xe = x + CW * ws, x + CW * n
-                d.rounded_rectangle([xs - 7, cy - 40, xe + 5, cy + 40], 10, fill=(150, 206, 92))
-                d.text((xs, base), typed[ws:], font=FB, fill=DARK, anchor='ls')
+                d.rounded_rectangle([xs - 7, cy - 40, xe + 5, cy + 40], 10, fill=P['hl'])
+                d.text((xs, base), typed[ws:], font=FB, fill=P['hltext'], anchor='ls')
                 word = text[ws:].split(' ')[0]
                 if n - ws < len(word):
                     cand = candidates(word, typed[ws:], VOCAB)
@@ -223,7 +317,7 @@ def draw_canvas(LINES, VOCAB, t, ox, oy, ai):
             for s, c in Ln['suf']:
                 d.text((x, base), s, font=FR, fill=tuple(int(v * f) for v in c), anchor='ls'); x += CW * len(s)
         if i == ai and (kind == 'typing' or int(t * 2.2) % 2 == 0):
-            d.rounded_rectangle([x + 4, cy - 42, x + 13, cy + 42], 3, fill=(205, 238, 145))
+            d.rounded_rectangle([x + 4, cy - 42, x + 13, cy + 42], 3, fill=P['cursor'])
     if popup:
         px, py, cand, pl = popup; rh, pw = 84, 470
         px = min(max(px, CWD / 2 - 588), CWD / 2 + 588 - pw)
@@ -239,12 +333,49 @@ def draw_canvas(LINES, VOCAB, t, ox, oy, ai):
             d.text((px + 104 + CW * pl, ry + rh / 2 + 14), w[pl:], font=FR, fill=(150, 176, 150), anchor='ls')
     return np.asarray(img)
 
+# ---------------------------------------------------------------- watermark
+_WM = None
+
+
+def make_watermark(text):
+    """Sprite RGBA teks watermark, diskalakan ke resolusi output."""
+    global _WM
+    if not text:
+        _WM = None
+        return
+    size = max(13, int(round(30 * W / 1080)))
+    font = pick_font(True, size)
+    pad = max(10, int(round(26 * W / 1080)))
+    tw = int(font.getlength(text)); th = int(size * 1.35)
+    w, h = tw + pad + size, th
+    im = Image.new('RGBA', (w, h), (0, 0, 0, 0)); d = ImageDraw.Draw(im)
+    # titik aksen + teks, plus bayangan tipis biar kebaca di latar apa pun
+    r = max(3, size // 4)
+    d.ellipse([pad, h / 2 - r, pad + r * 2, h / 2 + r], fill=tuple(P['accent']) + (255,))
+    tx = pad + r * 2 + max(5, size // 3)
+    d.text((tx + 1, h / 2 + 1), text, font=font, fill=(0, 0, 0, 190), anchor='lm')
+    d.text((tx, h / 2), text, font=font, fill=(255, 255, 255, 205), anchor='lm')
+    _WM = np.asarray(im).astype(np.float32) / 255.0
+
+
+def blit_watermark(F):
+    if _WM is None: return
+    h, w = _WM.shape[:2]
+    marg = max(8, int(round(34 * W / 1080)))
+    x, y = W - w - marg, H - h - marg
+    if x < 0 or y < 0: return
+    a = _WM[..., 3:4]
+    # F itu skala 0..255, sprite watermark 0..1 — jangan lupa kalikan 255.
+    F[y:y + h, x:x + w] = F[y:y + h, x:x + w] * (1 - a) + _WM[..., :3] * a * 255.0
+
+
 # ---------------------------------------------------------------- kamera 3D
 def rot(ax, ay, az):
     cx_, sx_, cy_, sy_, cz_, sz_ = math.cos(ax), math.sin(ax), math.cos(ay), math.sin(ay), math.cos(az), math.sin(az)
     Rx = np.array([[1, 0, 0], [0, cx_, -sx_], [0, sx_, cx_]]); Ry = np.array([[cy_, 0, sy_], [0, 1, 0], [-sy_, 0, cy_]])
     Rz = np.array([[cz_, -sz_, 0], [sz_, cz_, 0], [0, 0, 1]])
     return Rz @ Ry @ Rx
+
 
 def homography(t, fx, fy):
     sc = 1.0 + 0.04 * math.sin(2 * math.pi * t / 9.0)
@@ -274,20 +405,38 @@ def main():
     ap.add_argument('lirik'); ap.add_argument('out'); ap.add_argument('--audio'); ap.add_argument('--judul', default='lirik')
     ap.add_argument('--start', type=int, default=0); ap.add_argument('--end', type=int, default=-1)
     ap.add_argument('--w', type=int, default=1080); ap.add_argument('--h', type=int, default=1920)
+    ap.add_argument('--fps', type=int, default=30)
+    ap.add_argument('--dur', type=float, default=0, help='durasi klip yang diminta (detik)')
+    ap.add_argument('--style', default='oled')
+    ap.add_argument('--dots', type=int, default=0)
+    ap.add_argument('--watermark', default='')
     a = ap.parse_args()
-    global LEAVES
-    if (a.w, a.h) != (W, H):
-        set_res(a.w, a.h); LEAVES = make_leaves()
 
-    lyr = parse(a.lirik); LINES, dur = build(lyr, a.judul)
+    global P, BASE, KW, FN, STR, PU, COM, BAND, DARK, DOT_COL, GLOW_COL, LEAVES, FPS
+    P = dict(PALETTES.get(a.style, PALETTES['oled']))
+    BASE, KW, FN = P['fg'], P['kw'], P['fn']
+    STR, PU, COM = P['st'], P['pu'], P['com']
+    BAND, DARK = P['band'], P['bg']
+    DOT_COL, GLOW_COL = P['dot'], P['glow']
+    BG[:] = P['bg']
+    FPS = max(1, int(a.fps))
+
+    set_res(a.w, a.h); LEAVES = make_leaves(); make_watermark(a.watermark)
+
+    lyr = parse(a.lirik); LINES, built = build(lyr, a.judul, bool(a.dots))
+    # Durasi video = durasi klip yang diminta (kalau ada), supaya panjangnya
+    # persis sama dengan audio; tanpa --dur pakai durasi dari lirik.
+    dur = float(a.dur) if a.dur and a.dur > 0 else built
     VOCAB = sorted({w for _, tx in lyr for w in tx.replace(',', ' ').split() if len(w) > 2})
-    N = int(dur * FPS); fs, fe = a.start, (N if a.end < 0 else min(a.end, N))
+    N = int(round(dur * FPS)); fs, fe = a.start, (N if a.end < 0 else min(a.end, N))
+    # Kamera dihitung untuk SEMUA frame supaya tiap worker paralel menghasilkan
+    # jalur kamera identik (kalau tidak, ada patahan di sambungan part).
     tx_, ty_ = [], []
     for f in range(N):
         ai, cx, cy = active_info(LINES, f / FPS); Ln = LINES[ai]
         wpx = CW * (slen(Ln['pre']) + len(Ln['text']) + slen(Ln['suf']))
         tx_.append(min(max(600.0, (125.0 + X0 + wpx) / 2.0), CWD - 600.0)); ty_.append(CHT / 2.0)
-    camx = gaussian_filter1d(np.array(tx_), 11, mode='nearest'); camy = gaussian_filter1d(np.array(ty_), 10, mode='nearest')
+    camx = gaussian_filter1d(np.array(tx_), 11 * FPS / 30.0, mode='nearest'); camy = gaussian_filter1d(np.array(ty_), 10 * FPS / 30.0, mode='nearest')
     cmd = ['ffmpeg', '-v', 'error', '-y', '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-s', f'{W}x{H}', '-r', str(FPS), '-i', '-']
     if a.audio and fs == 0 and fe == N: cmd += ['-i', a.audio, '-map', '0:v', '-map', '1:a', '-shortest', '-c:a', 'aac']
     cmd += ['-c:v', 'libx264', '-preset', 'veryfast', '-crf', '20', '-pix_fmt', 'yuv420p', a.out]
@@ -306,20 +455,26 @@ def main():
         sd = sd / (W / 1080.0)                            # jarak fokus ikut resolusi
 
         m = np.where(sd > 0, np.clip((sd - 120) / 380, 0, 1), np.clip((-sd - 430) / 300, 0, 1))[..., None] ** 1.2
-        F = F * (1 - m) + cv2.GaussianBlur(F, (0, 0), 5) * m
+        if float(m.max()) > 0.01:
+            half = cv2.resize(F, (max(2, W // 2), max(2, H // 2)), interpolation=cv2.INTER_AREA)
+            half = cv2.GaussianBlur(half, (0, 0), 2.5)
+            F = F * (1 - m) + cv2.resize(half, (W, H), interpolation=cv2.INTER_LINEAR) * m
         # bloom
         sm = cv2.resize(F, (W // 4, H // 4), interpolation=cv2.INTER_AREA)
-        bl = cv2.GaussianBlur(np.clip(sm - 145, 0, None), (0, 0), 4)
+        bl = cv2.GaussianBlur(np.clip(sm - P['bloom'], 0, None), (0, 0), 4)
         F += cv2.resize(bl, (W, H), interpolation=cv2.INTER_LINEAR) * 0.6
         draw_leaves_dots(F, t)
         F *= VIG
         fade = min(1.0, t / 0.5) * min(1.0, max(0.0, (dur - t) / 0.8))
-        F = F * fade + np.random.default_rng(f).standard_normal((H, W, 1), dtype=np.float32) * 2.2
+        nz = cv2.resize(NOISE[f % len(NOISE)][..., 0], (W, H), interpolation=cv2.INTER_NEAREST)[..., None]
+        F = F * fade + nz * fade
+        blit_watermark(F)
         pr.stdin.write(np.clip(F, 0, 255).astype(np.uint8).tobytes())
         if (f - fs) % 30 == 0 or f == fe - 1:
             print('PROGRESS %d' % round(((f - fs + 1) / max(1, fe - fs)) * 100), flush=True)
     pr.stdin.close(); pr.wait()
     print('selesai', a.out, 'frame', fs, '-', fe, 'dari', N)
+
 
 if __name__ == '__main__':
     main()

@@ -33,9 +33,13 @@ const duration = Number(job.duration);
 const q = job.quality || {};
 const width = Number(q.width || 720);
 const height = Number(q.height || 1280);
-const fps = Number(q.fps || 30);
+const fps = [30, 60].includes(Number(q.fps)) ? Number(q.fps) : 30;
 const AUDIO = job.audio || path.join(JOB_DIR, 'audio.bin');
 const OUT = path.join(JOB_DIR, 'out.mp4');
+const style = ['oled', 'crisp', 'bold', 'rose'].includes(job.style) ? job.style : 'oled';
+const dots = job.dots === true;
+const watermark = String(job.watermark || '').slice(0, 40);
+
 
 const report = (pct, note = '') => {
   if (!note) return;
@@ -46,6 +50,19 @@ const lines = normalizeLines(job.lyrics, duration);
 if (!lines.length) {
   console.error('Lirik kosong');
   process.exit(4);
+}
+
+// Gaya "do.you.think": spasi diganti titik. Diterapkan sekali di sini supaya
+// mesin 2D dan 3D dapat teks yang sama.
+if (dots) {
+  for (const line of lines) {
+    const words = String(line.text || '').split(/\s+/).filter(Boolean)
+      .map((w) => w.replace(/[,;:.]+$/, ''));
+    if (!words.length) continue;
+    let text = words.join('.');
+    if (!/[.,!?…]$/.test(text)) text += '...';
+    line.text = text;
+  }
 }
 
 const title = String(job.title || 'lirik.ts').slice(0, 40);
@@ -78,6 +95,20 @@ function run(cmd, args, { onLine } = {}) {
 const PY = process.env.LIRIKVID_PY || path.join(HERE, 'py', '.venv', 'bin', 'python');
 const PY_SCRIPT = path.join(HERE, 'py', 'render_lirik_kode.py');
 
+/** Gabung potongan MP4 hasil worker paralel. Copy stream kalau bisa, encode ulang kalau tidak. */
+async function concatParts(parts, outFile) {
+  const listFile = path.join(JOB_DIR, 'parts.txt');
+  fs.writeFileSync(listFile, parts.map((p) => `file '${path.basename(p)}'`).join('\n') + '\n');
+  const base = ['-v', 'error', '-y', '-f', 'concat', '-safe', '0', '-i', listFile];
+  let res = await run('ffmpeg', [...base, '-c', 'copy', '-movflags', '+faststart', outFile]);
+  const ok = res.code === 0 && fs.existsSync(outFile) && fs.statSync(outFile).size > 8192;
+  if (ok) return res;
+  // Fallback: sebagian build x264 tidak bisa di-concat copy.
+  console.error(res.err);
+  return run('ffmpeg', [...base, '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '20',
+    '-pix_fmt', 'yuv420p', '-movflags', '+faststart', outFile]);
+}
+
 async function renderKode2d() {
   report(2, 'memotong audio');
   const wav = path.join(JOB_DIR, 'seg.wav');
@@ -98,39 +129,76 @@ async function renderKode2d() {
     lines.map((l) => `${l.t.toFixed(2)} | ${l.text}`).join('\n') + '\n',
   );
 
-  const rawOut = path.join(JOB_DIR, 'video-only.mp4');
-  const frames = Math.round(duration * 30);
-  report(5, 'merender frame');
-  const res = await run(PY, [
-    PY_SCRIPT,
-    lirikFile,
-    rawOut,
+  const totalFrames = Math.round(duration * fps);
+  // Render paralel: tiap worker pegang rentang frame sendiri. Ini yang bikin
+  // 360p selesai hitungan detik, bukan belasan menit, di server 4 core.
+  const wanted = Number(process.env.LIRIKVID_WORKERS || 4);
+  const parts = Math.max(1, Math.min(Number.isFinite(wanted) ? wanted : 4, Math.ceil(totalFrames / 90)));
+  const per = Math.ceil(totalFrames / parts);
+  const outs = [];
+  const doneFrames = new Array(parts).fill(0);
+  const pyArgs = (s, e, outFile) => [
+    PY_SCRIPT, lirikFile, outFile,
     '--judul', title,
-    '--start', '0',
-    '--end', String(frames),
-    '--w', String(width),
-    '--h', String(height),
-  ], {
-    onLine: (line) => {
-      const m = /^PROGRESS (\d+)/.exec(line.trim());
-      if (m) report(5 + (Number(m[1]) / 100) * 90, 'merender frame');
-    },
-  });
-  if (res.code !== 0) {
-    console.error(res.err || res.out);
-    process.exit(3);
+    '--start', String(s), '--end', String(e),
+    '--w', String(width), '--h', String(height),
+    '--fps', String(fps),
+    '--dur', String(duration),
+    '--style', style,
+    '--dots', '0',
+    '--watermark', watermark,
+  ];
+
+  report(5, parts > 1 ? `merender ${parts} bagian paralel` : 'merender frame');
+  const jobs = [];
+  for (let i = 0; i < parts; i++) {
+    const s = i * per;
+    const e = Math.min(totalFrames, (i + 1) * per);
+    if (s >= e) continue;
+    const partOut = path.join(JOB_DIR, `part-${i}.mp4`);
+    outs.push(partOut);
+    const jobIndex = outs.length - 1;
+    jobs.push(run(PY, pyArgs(s, e, partOut), {
+      onLine: (line) => {
+        const m = /^PROGRESS (\d+)/.exec(line.trim());
+        if (!m) return;
+        doneFrames[jobIndex] = ((e - s) * Number(m[1])) / 100;
+        const sum = doneFrames.reduce((a, b) => a + b, 0);
+        report(5 + (Math.min(sum, totalFrames) / totalFrames) * 90, 'merender frame');
+      },
+    }));
   }
-  if (!fs.existsSync(rawOut)) {
-    console.error('renderer tidak menghasilkan file');
-    process.exit(5);
+
+  const results = await Promise.all(jobs);
+  for (const r of results) {
+    if (r.code !== 0) {
+      console.error(r.err || r.out);
+      process.exit(3);
+    }
+  }
+  for (const [i, f] of outs.entries()) {
+    if (!fs.existsSync(f) || fs.statSync(f).size < 4096) {
+      console.error(`bagian ${i} kosong`);
+      process.exit(5);
+    }
   }
 
   report(96, 'menggabung audio');
+  const rawOut = path.join(JOB_DIR, 'video-only.mp4');
+  const cat = outs.length === 1
+    ? { code: 0 }
+    : await concatParts(outs, rawOut);
+  if (cat.code !== 0) {
+    console.error(cat.err || 'gabung bagian gagal');
+    process.exit(3);
+  }
+  const videoOnly = outs.length === 1 ? outs[0] : rawOut;
+
   const mux = await run('ffmpeg', [
     '-v', 'error', '-y',
-    '-i', rawOut, '-i', wav,
+    '-i', videoOnly, '-i', wav,
     '-map', '0:v:0', '-map', '1:a:0',
-    '-c:v', 'copy', '-c:a', 'aac', '-b:a', '192k',
+    '-c:v', 'copy', '-c:a', 'aac', '-b:a', '160k',
     '-shortest', '-movflags', '+faststart',
     OUT,
   ]);
@@ -138,9 +206,10 @@ async function renderKode2d() {
     console.error(mux.err);
     process.exit(3);
   }
-  await fsp.rm(rawOut, { force: true }).catch(() => {});
-  await fsp.rm(wav, { force: true }).catch(() => {});
+  await Promise.all([...outs, rawOut, wav, path.join(JOB_DIR, 'parts.txt')]
+    .map((f) => fsp.rm(f, { force: true }).catch(() => {})));
 }
+
 
 // --------------------------------------------------------------- vscode3d
 
@@ -266,6 +335,32 @@ async function renderVscode3d() {
     });
   } finally {
     server.close();
+  }
+  await burnWatermark();
+}
+
+/** Watermark teks untuk mesin 3D (mesin 2D digambar langsung di Python). */
+async function burnWatermark() {
+  if (!watermark || !fs.existsSync(OUT)) return;
+  const font = [
+    '/usr/share/fonts/truetype/dejavu/DejaVuSansMono-Bold.ttf',
+    '/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf',
+  ].find((p) => fs.existsSync(p));
+  const size = Math.max(14, Math.round((30 * width) / 1080));
+  const marg = Math.max(10, Math.round((34 * width) / 1080));
+  const safe = watermark.replace(/[\\':%]/g, ' ');
+  const draw = `drawtext=text='${safe}':x=w-tw-${marg}:y=h-th-${marg}:fontsize=${size}` +
+    `:fontcolor=white@0.78:shadowcolor=black@0.55:shadowx=1:shadowy=1` +
+    (font ? `:fontfile=${font}` : '');
+  const tmp = path.join(JOB_DIR, 'out-wm.mp4');
+  const res = await run('ffmpeg', ['-v', 'error', '-y', '-i', OUT, '-vf', draw,
+    '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '18', '-pix_fmt', 'yuv420p',
+    '-c:a', 'copy', '-movflags', '+faststart', tmp]);
+  if (res.code === 0 && fs.existsSync(tmp) && fs.statSync(tmp).size > 4096) {
+    fs.renameSync(tmp, OUT);
+  } else {
+    console.error(res.err || 'watermark 3D gagal');
+    await fsp.rm(tmp, { force: true }).catch(() => {});
   }
 }
 

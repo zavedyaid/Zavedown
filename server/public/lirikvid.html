@@ -142,8 +142,27 @@
       <div>
         <label>Kualitas</label>
         <select id="quality">
-          <option value="cepat">720p · cepat</option>
-          <option value="hd">HD 1080p · lambat ×2</option>
+          <option value="p360">360p · tercepat</option>
+          <option value="p720" selected>720p · standar</option>
+          <option value="p1080">1080p · HD</option>
+        </select>
+      </div>
+    </div>
+    <div class="row">
+      <div>
+        <label>Frame rate</label>
+        <select id="fps">
+          <option value="30" selected>30 fps</option>
+          <option value="60">60 fps · ×2 render</option>
+        </select>
+      </div>
+      <div>
+        <label>Gaya warna</label>
+        <select id="style">
+          <option value="oled">OLED — hijau terminal</option>
+          <option value="crisp">CRISP — biru VS Code</option>
+          <option value="bold">BOLD — amber kontras</option>
+          <option value="rose">ROSE — pink neon</option>
         </select>
       </div>
     </div>
@@ -153,13 +172,18 @@
         <input id="title" type="text" value="shape.ts" maxlength="40" />
       </div>
       <div>
-        <label>Brand</label>
-        <input id="brand" type="text" value="ZaveDown" maxlength="24" />
+        <label>Watermark</label>
+        <input id="brand" type="text" value="ZaveDyaID" maxlength="40" />
       </div>
     </div>
     <label>Artis (opsional)</label>
     <input id="artist" type="text" placeholder="Backstreet Boys" maxlength="40" />
-    <div class="badge" id="engineNote">Mesin 2D: editor kode + daun jatuh + kamera miring. ~4x lebih cepat dari mesin 3D.</div>
+    <label style="display:flex;align-items:center;gap:8px;margin-top:10px;color:var(--text)">
+      <input id="dots" type="checkbox" style="width:auto;margin:0" />
+      Lirik gaya <code>do.you.think.gini...</code> (spasi jadi titik)
+    </label>
+    <div class="badge" id="engineNote">Mesin 2D: editor kode + daun jatuh + kamera miring. 360p biasanya 1–6 menit.</div>
+    <div class="mini" id="estimate">360p ≈ 1–2 menit / 30 detik klip · server 4 core</div>
     <button id="go">Render video</button>
     <div class="err" id="err"></div>
   </div>
@@ -404,9 +428,22 @@ $('engine').addEventListener('change', () => {
   const v = $('engine').value;
   $('engineNote').textContent = v === 'vscode3d'
     ? 'Mesin 3D: monitor OLED melengkung + kamera sinematik. Berat — di server tanpa GPU ±1 fps, jadi durasi dibatasi 20 detik.'
-    : 'Mesin 2D: editor kode + daun jatuh + kamera miring. ~4x lebih cepat dari mesin 3D.';
+    : 'Mesin 2D: editor kode + daun jatuh + kamera miring. 360p biasanya 1–6 menit, 720p ±2× lebih lama.';
   if (v === 'vscode3d' && (Number($('dur').value) || 0) > 20) $('dur').value = '20';
 });
+
+// Perkiraan kasar supaya user tahu 360p vs 1080p bukan cuma angka.
+function updateQualityNote() {
+  const q = $('quality').value;
+  const fps = Number($('fps').value) || 30;
+  const base = {
+    p360: '360p ≈ 1–2 menit / 30 detik klip',
+    p720: '720p ≈ 3–5 menit / 30 detik klip',
+    p1080: '1080p ≈ 6–9 menit / 30 detik klip',
+  }[q] || '';
+  $('estimate').textContent = `${base}${fps === 60 ? ' · 60fps ±2× lebih lama' : ''} · server 4 core`;
+}
+['quality', 'fps'].forEach((id) => $(id).addEventListener('change', updateQualityNote));
 
 $('go').addEventListener('click', async () => {
   showErr('');
@@ -437,9 +474,11 @@ $('go').addEventListener('click', async () => {
         lyrics,
         engine,
         quality: $('quality').value,
-        style: $('engine').value === 'vscode3d' ? 'oled' : undefined,
+        fps: Number($('fps').value) || 30,
+        style: $('style').value,
+        dots: $('dots').checked,
+        watermark: $('brand').value.trim(),
         title: $('title').value || 'lirik.ts',
-        brand: undefined,
         author: $('brand').value || 'ZaveDown',
         artist: $('artist').value || '',
       }),
