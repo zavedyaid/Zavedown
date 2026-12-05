@@ -1,0 +1,544 @@
+'use strict';
+
+/**
+ * Studio Lirik — render video lirik gaya VS Code kinetic typography.
+ *
+ * Mesin visualnya LyricsEnrai (github.com/enraidev/lyricsenrai), dipasang di
+ * server/lirikvid/studio. Modul ini cuma ngurus: upload lagu, potong bagian
+ * yang dipilih (start + durasi), lalu render MP4 lewat child process
+ * server/lirikvid/render.mjs.
+ *
+ * Alur:
+ *   1. POST /lirikvid/api/upload   (body = file audio) -> kode + durasi lagu
+ *   2. POST /lirikvid/api/render   (JSON: mulai, durasi, lirik, style)
+ *   3. GET  /lirikvid/api/status?code=   polling progres
+ *   4. GET  /lirikvid/api/result?code=   MP4 (Range, bisa langsung <video>)
+ */
+
+const fs = require('node:fs');
+const fsp = require('node:fs/promises');
+const path = require('node:path');
+const { spawn, execFile } = require('node:child_process');
+const { promisify } = require('node:util');
+
+const execFileAsync = promisify(execFile);
+
+const PREFIX = '/lirikvid';
+const SPOOL = process.env.LIRIKVID_DIR || path.join(__dirname, '.spool', 'lirikvid');
+const MAX_BYTES = Number(process.env.LIRIKVID_MAX_BYTES || 32 * 1024 * 1024);
+const MAX_SECONDS = Number(process.env.LIRIKVID_MAX_SECONDS || 90);
+const MIN_SECONDS = 3;
+const PAGE = path.join(__dirname, 'public', 'lirikvid.html');
+const RENDERER = path.join(__dirname, 'lirikvid', 'render.mjs');
+
+const CODE_RE = /^[A-Z0-9]{4,10}$/;
+const ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+
+const QUALITIES = {
+  cepat: { label: '720×1280 · cepat', width: 720, height: 1280, fps: 30 },
+  hd: { label: '1080×1920 · HD (lambat)', width: 1080, height: 1920, fps: 30 },
+};
+const MAX_3D_SECONDS = Number(process.env.LIRIKVID_MAX_3D_SECONDS || 20);
+
+const STYLE_KEYS = ['oled', 'crisp', 'bold', 'rose'];
+
+/** code -> { state, percent, note, error, ... } */
+const jobs = new Map();
+let queue = Promise.resolve();
+
+fs.mkdirSync(SPOOL, { recursive: true });
+const log = (...args) => console.log('[lirikvid]', ...args);
+
+function newCode() {
+  for (let attempt = 0; attempt < 20; attempt++) {
+    let code = '';
+    for (let i = 0; i < 6; i++) code += ALPHABET[Math.floor(Math.random() * ALPHABET.length)];
+    if (!fs.existsSync(path.join(SPOOL, code))) return code;
+  }
+  return `L${Date.now().toString(36).toUpperCase().slice(-5)}`;
+}
+
+const readJson = (file) => {
+  try {
+    return JSON.parse(fs.readFileSync(file, 'utf8'));
+  } catch {
+    return null;
+  }
+};
+
+function writeJson(file, value) {
+  const tmp = `${file}.tmp`;
+  fs.writeFileSync(tmp, JSON.stringify(value, null, 2));
+  fs.renameSync(tmp, file);
+}
+
+function codeOf(url) {
+  const raw = String(url.searchParams.get('code') || '').trim().toUpperCase();
+  return CODE_RE.test(raw) ? raw : null;
+}
+
+function sessionOf(code) {
+  const dir = path.join(SPOOL, code);
+  const meta = readJson(path.join(dir, 'session.json'));
+  if (!meta) return null;
+  return { dir, meta };
+}
+
+function jobState(code, dir) {
+  const persisted = readJson(path.join(dir, 'render.json'));
+  const live = jobs.get(code);
+  const src = live || persisted || {};
+  return {
+    state: src.state || 'idle',
+    percent: src.percent || 0,
+    note: src.note || '',
+    quality: src.quality || null,
+    style: src.style || null,
+    error: src.error || null,
+    startedAt: src.startedAt || null,
+    finishedAt: src.finishedAt || null,
+    duration: src.duration || 0,
+    elapsed: src.startedAt && src.state === 'rendering'
+      ? Math.round((Date.now() - new Date(src.startedAt).getTime()) / 1000)
+      : null,
+  };
+}
+
+const OUT = (dir) => path.join(dir, 'out.mp4');
+const SOURCE = (dir) => path.join(dir, 'audio.bin');
+
+async function probeAudio(file) {
+  try {
+    const { stdout } = await execFileAsync(
+      'ffprobe',
+      ['-v', 'error', '-print_format', 'json', '-show_format', '-show_streams', file],
+      { maxBuffer: 4 * 1024 * 1024 },
+    );
+    const json = JSON.parse(stdout);
+    const audio = (json.streams || []).find((s) => s.codec_type === 'audio') || null;
+    return {
+      duration: Number(json.format?.duration) || 0,
+      size: Number(json.format?.size) || 0,
+      codec: audio?.codec_name || null,
+      channels: audio?.channels || 0,
+      sampleRate: Number(audio?.sample_rate) || 0,
+      hasAudio: !!audio,
+    };
+  } catch {
+    return null;
+  }
+}
+
+function streamFile(req, res, file, { download = false, type = 'video/mp4' } = {}) {
+  const stat = fs.statSync(file);
+  const range = req.headers.range;
+  const name = path.basename(file);
+  const headers = {
+    'Content-Type': type,
+    'Accept-Ranges': 'bytes',
+    'Cache-Control': 'no-store',
+    ...(download ? { 'Content-Disposition': `attachment; filename="${name}"` } : {}),
+  };
+
+  if (range) {
+    const m = /bytes=(\d*)-(\d*)/.exec(range);
+    const start = m && m[1] ? Number(m[1]) : 0;
+    const end = m && m[2] ? Number(m[2]) : stat.size - 1;
+    if (start >= stat.size || end < start) {
+      res.writeHead(416, { 'Content-Range': `bytes */${stat.size}` }).end();
+      return;
+    }
+    res.writeHead(206, {
+      ...headers,
+      'Content-Range': `bytes ${start}-${end}/${stat.size}`,
+      'Content-Length': end - start + 1,
+    });
+    fs.createReadStream(file, { start, end }).pipe(res);
+    return;
+  }
+  res.writeHead(200, { ...headers, 'Content-Length': stat.size });
+  fs.createReadStream(file).pipe(res);
+}
+
+function json(res, status, body) {
+  const text = JSON.stringify(body);
+  res.writeHead(status, {
+    'Content-Type': 'application/json; charset=utf-8',
+    'Cache-Control': 'no-store',
+    'Content-Length': Buffer.byteLength(text),
+  });
+  res.end(text);
+}
+
+function readBody(req, limit) {
+  return new Promise((resolve, reject) => {
+    const chunks = [];
+    let bytes = 0;
+    let done = false;
+    const fail = (err) => {
+      if (done) return;
+      done = true;
+      req.unpipe();
+      req.resume();
+      reject(err);
+    };
+    req.on('data', (c) => {
+      bytes += c.length;
+      if (bytes > limit) return fail(Object.assign(new Error('too-big'), { status: 413 }));
+      chunks.push(c);
+    });
+    req.on('aborted', () => fail(Object.assign(new Error('aborted'), { status: 400 })));
+    req.on('error', fail);
+    req.on('end', () => {
+      if (done) return;
+      done = true;
+      resolve(Buffer.concat(chunks));
+    });
+  });
+}
+
+// ------------------------------------------------------------------ render
+
+function runRender(code, dir, spec) {
+  const jobFile = path.join(dir, 'job.json');
+  const out = OUT(dir);
+  const state = {
+    state: 'rendering',
+    percent: 1,
+    note: 'menyiapkan',
+    quality: spec.quality,
+    style: spec.style,
+    duration: spec.duration,
+    startedAt: new Date().toISOString(),
+  };
+  jobs.set(code, state);
+  writeJson(path.join(dir, 'render.json'), state);
+  writeJson(jobFile, spec);
+
+  return new Promise((resolve) => {
+    const child = spawn(process.execPath, [RENDERER], {
+      env: { ...process.env, JOB_DIR: dir },
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+
+    let stderr = '';
+    let buf = '';
+    const save = () => writeJson(path.join(dir, 'render.json'), state);
+    const timer = setTimeout(() => {
+      stderr += '\nrender timeout';
+      child.kill('SIGKILL');
+    }, Math.max(180, spec.duration * 90) * 1000);
+
+    child.stdout.on('data', (d) => {
+      buf += String(d);
+      const lines = buf.split('\n');
+      buf = lines.pop();
+      for (const line of lines) {
+        const m = /^PROGRESS (\d+) ?(.*)$/.exec(line.trim());
+        if (!m) continue;
+        const pct = Number(m[1]);
+        if (pct >= state.percent || m[2]) {
+          state.percent = Math.max(state.percent, Math.min(99, pct));
+          if (m[2]) state.note = m[2];
+          save();
+        }
+      }
+    });
+    child.stderr.on('data', (d) => {
+      stderr = (stderr + String(d)).slice(-6000);
+    });
+
+    child.on('error', (err) => {
+      stderr += String(err?.message || err);
+    });
+
+    child.on('close', (exit) => {
+      clearTimeout(timer);
+      const ok = exit === 0 && fs.existsSync(out) && fs.statSync(out).size > 8192;
+      const finished = {
+        ...state,
+        state: ok ? 'done' : 'error',
+        percent: ok ? 100 : state.percent,
+        note: ok ? 'selesai' : state.note,
+        error: ok ? null : (stderr.trim().split('\n').filter(Boolean).pop() || `render exit ${exit}`).slice(0, 300),
+        finishedAt: new Date().toISOString(),
+      };
+      jobs.set(code, finished);
+      writeJson(path.join(dir, 'render.json'), finished);
+      log('render', code, finished.state, `${finished.percent}%`, ok ? '' : finished.error);
+      resolve(finished);
+    });
+  });
+}
+
+// ---------------------------------------------------------------- handlers
+
+async function upload(req, res) {
+  const declared = Number(req.headers['content-length'] || 0);
+  if (declared && declared > MAX_BYTES) {
+    return json(res, 413, { error: `Audio maksimal ${Math.round(MAX_BYTES / 1048576)} MB` });
+  }
+
+  const code = newCode();
+  const dir = path.join(SPOOL, code);
+  await fsp.mkdir(dir, { recursive: true });
+  const temp = path.join(dir, 'upload.bin');
+
+  let bytes = 0;
+  try {
+    await new Promise((resolve, reject) => {
+      const outStream = fs.createWriteStream(temp);
+      const cleanup = (err) => {
+        outStream.destroy();
+        reject(err);
+      };
+      req.on('data', (c) => {
+        bytes += c.length;
+        if (bytes > MAX_BYTES) {
+          cleanup(Object.assign(new Error('too-big'), { status: 413 }));
+          req.unpipe(outStream);
+          req.resume();
+        }
+      });
+      req.on('aborted', () => cleanup(Object.assign(new Error('aborted'), { status: 400 })));
+      req.on('error', cleanup);
+      outStream.on('error', cleanup);
+      outStream.on('finish', resolve);
+      req.pipe(outStream);
+    });
+  } catch (err) {
+    await fsp.rm(dir, { recursive: true, force: true }).catch(() => {});
+    return json(res, err.status || 400, {
+      error: err.status === 413 ? `Audio maksimal ${Math.round(MAX_BYTES / 1048576)} MB` : 'Upload gagal / terputus',
+    });
+  }
+
+  if (!bytes) {
+    await fsp.rm(dir, { recursive: true, force: true }).catch(() => {});
+    return json(res, 413, { error: 'File kosong' });
+  }
+
+  const info = await probeAudio(temp);
+  if (!info || !info.hasAudio || info.duration < MIN_SECONDS) {
+    await fsp.rm(dir, { recursive: true, force: true }).catch(() => {});
+    return json(res, 422, { error: 'File bukan audio yang bisa dibaca' });
+  }
+
+  await fsp.rename(temp, SOURCE(dir));
+  const meta = {
+    code,
+    name: String(req.headers['x-file-name'] || 'lagu').slice(0, 80),
+    createdAt: new Date().toISOString(),
+    duration: info.duration,
+    size: bytes,
+    codec: info.codec,
+    sampleRate: info.sampleRate,
+    channels: info.channels,
+  };
+  writeJson(path.join(dir, 'session.json'), meta);
+  log('upload', code, `${info.duration.toFixed(1)}s`, `${Math.round(bytes / 1024)}KB`);
+  json(res, 200, {
+    ...meta,
+    minSeconds: MIN_SECONDS,
+    maxSeconds: MAX_SECONDS,
+    qualities: Object.entries(QUALITIES).map(([key, v]) => ({ key, label: v.label })),
+    styles: STYLE_KEYS,
+  });
+}
+
+function session(req, res, url) {
+  const code = codeOf(url);
+  if (!code) return json(res, 400, { error: 'Kode tidak valid' });
+  const found = sessionOf(code);
+  if (!found) return json(res, 404, { error: 'Kode tidak ditemukan' });
+  if (!fs.existsSync(SOURCE(found.dir))) return json(res, 410, { error: 'Audio sudah dihapus' });
+  const job = jobState(code, found.dir);
+  json(res, 200, {
+    code,
+    name: found.meta.name,
+    duration: found.meta.duration,
+    size: fs.statSync(SOURCE(found.dir)).size,
+    minSeconds: MIN_SECONDS,
+    maxSeconds: MAX_SECONDS,
+    qualities: Object.entries(QUALITIES).map(([key, v]) => ({ key, label: v.label })),
+    styles: STYLE_KEYS,
+    job,
+    result: job.state === 'done' ? `${PREFIX}/api/result?code=${code}` : null,
+  });
+}
+
+function audio(req, res, url) {
+  const code = codeOf(url);
+  if (!code) return res.writeHead(400).end();
+  const found = sessionOf(code);
+  if (!found) return res.writeHead(404).end();
+  const file = SOURCE(found.dir);
+  if (!fs.existsSync(file)) return res.writeHead(404).end();
+  const type = /\.mp3$/i.test(found.meta.name) ? 'audio/mpeg' : 'audio/mpeg';
+  streamFile(req, res, file, { type });
+}
+
+async function startRender(req, res, url) {
+  const body = await readBody(req, 512 * 1024).catch(() => null);
+  if (!body) return json(res, 400, { error: 'Body tidak terbaca' });
+  let payload;
+  try {
+    payload = JSON.parse(body.toString('utf8') || '{}');
+  } catch {
+    return json(res, 400, { error: 'JSON tidak valid' });
+  }
+
+  const code = String(payload.code || url.searchParams.get('code') || '').trim().toUpperCase();
+  if (!CODE_RE.test(code)) return json(res, 400, { error: 'Kode tidak valid' });
+  const found = sessionOf(code);
+  if (!found) return json(res, 404, { error: 'Kode tidak ditemukan' });
+  if (!fs.existsSync(SOURCE(found.dir))) return json(res, 410, { error: 'Audio sudah dihapus' });
+
+  const current = jobState(code, found.dir);
+  if (current.state === 'rendering' || current.state === 'queued') {
+    return json(res, 200, { ok: true, job: current });
+  }
+
+  const start = Math.max(0, Number(payload.start) || 0);
+  const duration = Number(payload.duration) || 0;
+  if (duration < MIN_SECONDS) return json(res, 422, { error: `Durasi minimal ${MIN_SECONDS} detik` });
+  if (duration > MAX_SECONDS) return json(res, 422, { error: `Durasi maksimal ${MAX_SECONDS} detik` });
+  if (start + duration > found.meta.duration + 0.5) {
+    return json(res, 422, { error: 'Bagian lagu melewati durasi file' });
+  }
+
+  const lyrics = Array.isArray(payload.lyrics) ? payload.lyrics : [];
+  const cleanLyrics = lyrics
+    .map((l) => ({ t: Number(l.t), text: String(l.text || '').replace(/\s+/g, ' ').trim() }))
+    .filter((l) => l.text && Number.isFinite(l.t) && l.t >= -0.2 && l.t <= duration + 0.2);
+  if (!cleanLyrics.length) return json(res, 422, { error: 'Lirik masih kosong' });
+  if (cleanLyrics.length > 90) return json(res, 422, { error: 'Lirik maksimal 90 baris' });
+
+  const quality = QUALITIES[payload.quality] ? payload.quality : 'cepat';
+  const style = STYLE_KEYS.includes(payload.style) ? payload.style : 'oled';
+  const engine = payload.engine === 'vscode3d' ? 'vscode3d' : 'kode2d';
+  if (engine === 'vscode3d' && duration > MAX_3D_SECONDS) {
+    return json(res, 422, { error: `Mesin 3D maksimal ${MAX_3D_SECONDS} detik` });
+  }
+  const spec = {
+    audio: SOURCE(found.dir),
+    start,
+    duration,
+    engine,
+    quality: QUALITIES[quality],
+    qualityKey: quality,
+    style,
+    title: String(payload.title || 'lirik.ts').slice(0, 40),
+    artist: String(payload.artist || '').slice(0, 40),
+    author: String(payload.author || 'ZaveDown').slice(0, 24),
+    lyrics: cleanLyrics,
+    seed: Number(payload.seed) || 2026,
+  };
+
+  const queued = {
+    state: 'queued',
+    percent: 0,
+    note: 'menunggu antrean',
+    quality,
+    style,
+    duration,
+    error: null,
+    startedAt: null,
+    finishedAt: null,
+  };
+  jobs.set(code, queued);
+  writeJson(path.join(found.dir, 'render.json'), queued);
+
+  // Satu render sekaligus: Chromium + x264 sudah menghabiskan 4 core.
+  queue = queue
+    .then(() => runRender(code, found.dir, spec))
+    .catch((error) => {
+      const failed = {
+        ...queued,
+        state: 'error',
+        error: String(error?.message || error).slice(0, 300),
+        finishedAt: new Date().toISOString(),
+      };
+      jobs.set(code, failed);
+      writeJson(path.join(found.dir, 'render.json'), failed);
+      return failed;
+    });
+
+  json(res, 200, { ok: true, job: jobState(code, found.dir) });
+}
+
+function status(req, res, url) {
+  const code = codeOf(url);
+  if (!code) return json(res, 400, { error: 'Kode tidak valid' });
+  const found = sessionOf(code);
+  if (!found) return json(res, 404, { error: 'Kode tidak ditemukan' });
+  const job = jobState(code, found.dir);
+  const out = OUT(found.dir);
+  json(res, 200, {
+    ...job,
+    result: job.state === 'done' && fs.existsSync(out) ? `${PREFIX}/api/result?code=${code}` : null,
+    size: job.state === 'done' && fs.existsSync(out) ? fs.statSync(out).size : 0,
+  });
+}
+
+function result(req, res, url) {
+  const code = codeOf(url);
+  if (!code) return res.writeHead(400).end();
+  const found = sessionOf(code);
+  if (!found) return res.writeHead(404).end();
+  const file = OUT(found.dir);
+  if (!fs.existsSync(file)) return json(res, 404, { error: 'Belum ada hasil render' });
+  streamFile(req, res, file, { download: url.searchParams.get('download') === '1' });
+}
+
+/** true kalau request ini milik studio lirik (sudah dijawab). */
+async function handle(req, res, url) {
+  const p = url.pathname;
+  if (p !== PREFIX && !p.startsWith(`${PREFIX}/`)) return false;
+  const method = req.method || 'GET';
+
+  try {
+    if (p === PREFIX || p === `${PREFIX}/`) {
+      if (method !== 'GET' && method !== 'HEAD') {
+        json(res, 405, { error: 'GET saja' });
+        return true;
+      }
+      try {
+        const html = fs.readFileSync(PAGE);
+        res.writeHead(200, {
+          'Content-Type': 'text/html; charset=utf-8',
+          'Cache-Control': 'no-cache',
+          'Content-Length': html.length,
+        });
+        if (method === 'HEAD') res.end();
+        else res.end(html);
+      } catch {
+        json(res, 200, { ok: true, service: 'lirikvid' });
+      }
+      return true;
+    }
+    if (p === `${PREFIX}/api/upload`) {
+      if (method !== 'POST') { json(res, 405, { error: 'POST dulu' }); return true; }
+      await upload(req, res);
+      return true;
+    }
+    if (p === `${PREFIX}/api/render`) {
+      if (method !== 'POST') { json(res, 405, { error: 'POST dulu' }); return true; }
+      await startRender(req, res, url);
+      return true;
+    }
+    if (p === `${PREFIX}/api/session`) { session(req, res, url); return true; }
+    if (p === `${PREFIX}/api/status`) { status(req, res, url); return true; }
+    if (p === `${PREFIX}/api/audio`) { audio(req, res, url); return true; }
+    if (p === `${PREFIX}/api/result`) { result(req, res, url); return true; }
+    json(res, 404, { error: 'Endpoint studio lirik tidak ada' });
+    return true;
+  } catch (err) {
+    log('error:', err.message);
+    if (!res.headersSent) json(res, err.status || 500, { error: 'server error' });
+    else res.end();
+    return true;
+  }
+}
+
+module.exports = { handle, SPOOL, QUALITIES, STYLE_KEYS };

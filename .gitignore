@@ -52,3 +52,9 @@ app.*.map.json
 key.properties
 *.jks
 *.keystore
+
+# Studio Lirik (server/lirikvid): spool render + venv python + playwright
+server/.spool/
+server/lirikvid/node_modules/
+server/lirikvid/py/.venv/
+server/lirikvid/package-lock.json
