@@ -70,7 +70,7 @@
   </header>
 
   <!-- 0. cari lagu tanpa upload -->
-  <div class="card">
+  <div class="card" id="findCard">
     <h2>0 · Cari lagu — tanpa upload</h2>
     <div class="row">
       <div>
@@ -342,6 +342,14 @@ $('findGo').addEventListener('click', async () => {
 $('findQ').addEventListener('keydown', (e) => {
   if (e.key === 'Enter') $('findGo').click();
 });
+
+// Server lama (belum restart) belum punya /api/find — sembunyikan kartu
+// pencarian daripada user menekan tombol yang pasti gagal.
+fetch('/lirikvid/api/find')
+  .then((r) => {
+    if (r.status === 404) $('findCard').className = 'card hide';
+  })
+  .catch(() => {});
 
 function updateRange() {
   const start = Number($('start').value) || 0;
